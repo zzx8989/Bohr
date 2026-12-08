@@ -31,7 +31,7 @@ python -B scripts/probe_tex_env.py --out /tmp/tex_env.json
 
 python -B scripts/diagnose_latex_project.py \
   --main-tex examples/minimal_latex_project_example/broken_project/broken_main.tex \
-  --log-file examples/minimal_latex_project_example/broken_project/sample_error.log \
+  --log-file examples/minimal_latex_project_example/broken_project/sample_error.log.txt \
   --out-json /tmp/tex_broken_diag.json \
   --out-md /tmp/tex_broken_diag.md
 

@@ -1,0 +1,16 @@
+This is pdfTeX, Version 3.141592653-2.6-1.40.25 (TeX Live 2023)
+(./broken_main.tex
+broken_main.tex:14: Missing $ inserted.
+<inserted text> 
+                $
+l.14 Parameters were loaded from rig_
+                                      config.yaml
+broken_main.tex:24: Extra alignment tab has been changed to \cr.
+<template> \endtemplate 
+l.24     Voltage & 3.0 kV & config &
+                                     extra_col \\
+LaTeX Warning: Reference `fig:missing' on page 1 undefined on input line 14.
+LaTeX Warning: Citation `missing2024' on page 1 undefined on input line 14.
+Overfull \hbox (18.42pt too wide) in paragraph at lines 20--27
+LaTeX Warning: Label(s) may have changed. Rerun to get cross-references right.
+)

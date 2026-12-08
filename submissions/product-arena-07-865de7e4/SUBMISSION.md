@@ -32,6 +32,6 @@
 | 测试对象 | 测试内容 | 实测结果 |
 |---|---|---|
 | **环境探测**（`probe_tex_env.py`） | 探测本机 TeX 与 PDF 模块 | 如实探测 `compiler_available=false`、`pypdf=6.13.2`，无伪造环境状态 |
-| **报错工程 + 日志根因分析**（`examples/minimal_latex_project_example/broken_project/`） | 含 `cleveref`/`hyperref` 倒置、裸 `_`、`tabular` 列越界、`\resizebox`、悬空 `\ref`、缺失 `\cite` 及 `.bib` 缺逗号 + `sample_error.log` | 精准诊断全部 `9` 条错误（`7` 条静态 AST + `2` 条日志错误）与 `5` 条警告，覆盖 `package`/`math`/`table`/`bibliography`/`reference`/`template` 全 6 类问题 |
+| **报错工程 + 日志根因分析**（`examples/minimal_latex_project_example/broken_project/`） | 含 `cleveref`/`hyperref` 倒置、裸 `_`、`tabular` 列越界、`\resizebox`、悬空 `\ref`、缺失 `\cite` 及 `.bib` 缺逗号 + `sample_error.log.txt` | 精准诊断全部 `9` 条错误（`7` 条静态 AST + `2` 条日志错误）与 `5` 条警告，覆盖 `package`/`math`/`table`/`bibliography`/`reference`/`template` 全 6 类问题 |
 | **修复后工程验证**（`fixed_project/`） | 使用 `booktabs` + `tabularx`、`hyperref` 后置 `cleveref`、补全 `.bib` 与 `\label` | 错误归零（`error_count=0`、`undefined_ref=0`、`undefined_cite=0`）；本机无 TeX 时诚实输出 `compilation_mode="static_verified_compiler_unavailable"` 与完整 `pdflatex -> bibtex -> pdflatex -> pdflatex` 复现序列 |
 | **写作09 实测模板验证**（`../product-arena-05-64faa4a2/templates/method_experiments_template.tex`） | 跨题复用检查 | 静态诊断 `status="clean"`（`0` errors, `0` warnings） |

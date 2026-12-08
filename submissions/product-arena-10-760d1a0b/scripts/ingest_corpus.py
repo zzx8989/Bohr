@@ -829,7 +829,7 @@ def ingest_directory(input_dir: Path, case_json_path: Path | None = None) -> dic
             continue
         if low == "material.json":
             combined_index_files.append(f)
-        elif f.suffix.lower() == ".xml":
+        elif f.suffix.lower() == ".xml" or low.endswith(".xml.txt"):
             xml_files.append(f)
         elif f.suffix.lower() in {".json", ".md", ".txt", ".pdf"}:
             specific_files.append(f)
@@ -920,7 +920,7 @@ def ingest_directory(input_dir: Path, case_json_path: Path | None = None) -> dic
         ext = fpath.suffix.lower()
         low_name = fpath.name.lower()
         try:
-            if ext == ".xml":
+            if ext == ".xml" or low_name.endswith(".xml.txt"):
                 parsed_view = parse_jats_xml(fpath)
             elif ext == ".json":
                 parsed_view = parse_material_json_file(fpath)

@@ -18,7 +18,7 @@
       "authors": ["Guoying Gu", "Jiang Zou", "Ruike Zhao", "Xuanhe Zhao", "Xiangyang Zhu"],
       "year": "2018",
       "license": "CC-BY-4.0",
-      "files": ["secondary-material.json", "secondary-publisher.xml"]
+      "files": ["secondary-material.json", "secondary-publisher.xml.txt"]
     }
   ]
 }

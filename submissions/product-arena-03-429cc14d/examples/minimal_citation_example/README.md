@@ -2,7 +2,7 @@
 
 > **重要声明**：本目录所有示例与结果仅用于接口演示与闭环自检（**Example Only / 非平台正式测评案例结果**）。
 
-- `bib_inputs/sources.bib` & `bib_inputs/cnki_extra.ris`：混合了 BibTeX 与 RIS 导出条目，故意包含：
+- `bib_inputs/sources.bib` & `bib_inputs/cnki_extra.ris.txt`：混合了 BibTeX 与 RIS 导出条目（`.ris.txt` 满足平台文本资源后缀要求，脚本自动按 `TY  -` 识别为 RIS），故意包含：
   1) 预印本（arXiv）与正式期刊版（`Gu2018`）重复条目；
   2) 同第一作者同年份不同两篇论文（`Chen 2021 Part I` vs `Chen 2021 Part II`）用于测试防误合并；
   3) 中文知网学位论文条目（`牛晨旭 2022`）用于测试中英文混排 `GB/T 7714—2015` 格式化。
