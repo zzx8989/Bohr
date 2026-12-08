@@ -1,6 +1,7 @@
 # Strictly exclude workspace secrets, local challenge bundles, training PDFs, binaries, caches, and session traces
 challenges/
 .antigravity/
+.dsh/
 GEMINI.md
 *.pdf
 *.pptx
