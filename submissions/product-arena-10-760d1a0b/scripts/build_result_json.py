@@ -26,6 +26,33 @@ def existing_posix(path: str | None) -> str | None:
     return p.as_posix() if p.exists() else None
 
 
+def populate_output_contract(contract: Any, pool: dict[str, Any], summary_text: str) -> dict[str, Any]:
+    """Populate pre-declared output_contract fields (flat dict, JSON Schema properties, or list)."""
+    populated: dict[str, Any] = {}
+    if isinstance(contract, dict):
+        props = contract.get("properties") if isinstance(contract.get("properties"), dict) else contract
+        for key, spec in props.items():
+            if key in pool:
+                populated[key] = pool[key]
+            elif isinstance(spec, dict) and spec.get("type") == "array":
+                populated[key] = []
+            elif isinstance(spec, dict) and spec.get("type") == "object":
+                populated[key] = {}
+            elif isinstance(spec, dict) and spec.get("type") == "string":
+                populated[key] = summary_text
+            elif isinstance(spec, dict):
+                populated[key] = dict(spec) if "type" not in spec else {}
+            elif isinstance(spec, list):
+                populated[key] = list(spec)
+            else:
+                populated[key] = summary_text
+    elif isinstance(contract, list):
+        for key in contract:
+            if isinstance(key, str):
+                populated[key] = pool.get(key, summary_text)
+    return populated
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build Harbor-compliant result.json for Literature Knowledge Graph.")
     parser.add_argument("--case-json", default=None, help="Optional path to /input/case.json.")
@@ -34,6 +61,7 @@ def main() -> int:
     parser.add_argument("--validation", default=None, help="Optional path to kg_validation_report.json.")
     parser.add_argument("--queries", required=True, help="Path to query_results.json.")
     parser.add_argument("--graphml", default=None, help="Optional path to knowledge_graph.graphml.")
+    parser.add_argument("--jsonld", default=None, help="Optional path to knowledge_graph.jsonld.")
     parser.add_argument("--report-md", default=None, help="Optional path to kg_and_queries_report.md.")
     parser.add_argument("--out", default="result.json", help="Output path for result.json.")
     parser.add_argument(
@@ -84,6 +112,7 @@ def main() -> int:
     artifacts = {
         "knowledge_graph_json": existing_posix(args.kg),
         "knowledge_graph_graphml": existing_posix(args.graphml),
+        "knowledge_graph_jsonld": existing_posix(args.jsonld),
         "query_results_json": existing_posix(args.queries),
         "kg_and_queries_report_md": existing_posix(args.report_md),
         "kg_validation_report_json": existing_posix(args.validation),
@@ -172,17 +201,47 @@ def main() -> int:
         else f"Status is '{honest_status}' due to validation/ingestion boundaries; inspect evidence_and_boundaries.",
     }
 
-    result: dict[str, Any] = {}
-    output_contract = case_data.get("output_contract")
-    if isinstance(output_contract, dict):
-        for key, spec in output_contract.items():
-            if isinstance(spec, dict):
-                result[key] = dict(spec)
-            elif isinstance(spec, list):
-                result[key] = list(spec)
-            else:
-                result[key] = summary_text if key in {"answer", "response", "text", "conclusion"} else {}
+    pool: dict[str, Any] = {
+        "case_id": case_id,
+        "status": honest_status,
+        "summary": summary_text,
+        "answer": summary_text,
+        "response": summary_text,
+        "conclusion": summary_text,
+        "sources": sources,
+        "provenance": sources,
+        "reading_result": reading_result,
+        "knowledge_graph": {
+            "stats": kg_data.get("stats", {}),
+            "nodes": nodes,
+            "edges": edges,
+            "alignment_ledger": alignment_ledger,
+        },
+        "graph": {
+            "stats": kg_data.get("stats", {}),
+            "nodes": nodes,
+            "edges": edges,
+            "alignment_ledger": alignment_ledger,
+        },
+        "nodes": nodes,
+        "edges": edges,
+        "entities": nodes,
+        "relations": edges,
+        "queries": queries,
+        "query_results": queries,
+        "alignment": alignment_ledger,
+        "alignment_ledger": alignment_ledger,
+        "non_merged_boundaries": alignment_ledger.get("non_merged_boundaries", []),
+        "undetermined_relations": undetermined,
+        "boundaries": evidence_and_boundaries,
+        "evidence_and_boundaries": evidence_and_boundaries,
+        "uncertainty": uncertainty,
+        "change_records": change_records,
+        "artifacts": artifacts,
+        "run_status": run_status,
+    }
 
+    result = populate_output_contract(case_data.get("output_contract"), pool, summary_text)
     result.update(
         {
             "case_id": case_id,
@@ -197,25 +256,6 @@ def main() -> int:
             "run_status": run_status,
         }
     )
-
-    # Ensure common output_contract alias keys are never left null or empty if requested by case.json
-    alias_fillers: dict[str, Any] = {
-        "knowledge_graph": {
-            "stats": kg_data.get("stats", {}),
-            "nodes": nodes,
-            "edges": edges,
-            "alignment_ledger": alignment_ledger,
-        },
-        "queries": queries,
-        "query_results": queries,
-        "alignment": alignment_ledger,
-        "boundaries": evidence_and_boundaries,
-        "provenance": sources,
-    }
-    if isinstance(output_contract, dict):
-        for key in output_contract:
-            if key in alias_fillers and (result.get(key) is None or result.get(key) == {} or result.get(key) == []):
-                result[key] = alias_fillers[key]
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)

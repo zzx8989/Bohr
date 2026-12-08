@@ -61,6 +61,7 @@ def main() -> int:
     parser.add_argument("--audit", default=None, help="Optional path to nanopub_audit.json.")
     parser.add_argument("--jsonld", default=None, help="Optional path to nanopubs.jsonld.")
     parser.add_argument("--trig", default=None, help="Optional path to nanopubs.trig.")
+    parser.add_argument("--nq", default=None, help="Optional path to nanopubs.nq (W3C N-Quads).")
     parser.add_argument("--report-md", default=None, help="Optional path to nanopubs_report.md.")
     parser.add_argument("--overrides-json", default=None, help="Optional JSON overrides to merge.")
     parser.add_argument("--out", default="result.json", help="Output path for result.json.")
@@ -83,7 +84,7 @@ def main() -> int:
     unresolved = np_data.get("unresolved_or_rejected_claims") or []
     audit_status = audit_data.get("audit_status", "pass")
     audit_summary = audit_data.get("summary") or {}
-    pas_warnings = pas_data.get("warnings") or []
+    pas_warnings = pas_data.get("document_boundaries") or pas_data.get("warnings") or []
 
     if args.status:
         honest_status = args.status
@@ -99,6 +100,7 @@ def main() -> int:
         "nanopubs_json": existing_posix(args.nanopubs),
         "nanopubs_jsonld": existing_posix(args.jsonld),
         "nanopubs_trig": existing_posix(args.trig),
+        "nanopubs_nq": existing_posix(args.nq),
         "nanopubs_report_md": existing_posix(args.report_md),
         "nanopub_audit_json": existing_posix(args.audit),
         "source_passages_json": existing_posix(args.passages),
@@ -113,9 +115,10 @@ def main() -> int:
     reading_result = {
         "source_document": src_doc,
         "nanopublication_count": len(nps),
+        "trusty_uri_count": sum(1 for n in nps if n.get("trusty_hash")),
         "nanopublications": nps,
         "unresolved_or_rejected_claims": unresolved,
-        "export_formats": [k for k in ("nanopubs_json", "nanopubs_jsonld", "nanopubs_trig") if artifacts.get(k)],
+        "export_formats": [k for k in ("nanopubs_json", "nanopubs_jsonld", "nanopubs_trig", "nanopubs_nq") if artifacts.get(k)],
     }
     evidence_and_boundaries = {
         "source_metadata": src_doc,
@@ -138,7 +141,9 @@ def main() -> int:
         {
             "stage": "passage_indexing",
             "passage_count": len(pas_data.get("passages") or []),
-            "candidate_claim_count": len(pas_data.get("candidate_claims") or []),
+            "candidate_claim_count": (pas_data.get("summary_stats") or {}).get(
+                "high_value_claim_sentences", len(pas_data.get("candidate_claims") or [])
+            ),
         },
         {
             "stage": "atomic_decomposition_and_audit",
@@ -149,6 +154,7 @@ def main() -> int:
             "stage": "rdf_export",
             "jsonld_ready": bool(artifacts["nanopubs_jsonld"]),
             "trig_ready": bool(artifacts["nanopubs_trig"]),
+            "nquads_ready": bool(artifacts["nanopubs_nq"]),
         },
     ]
     run_status = {

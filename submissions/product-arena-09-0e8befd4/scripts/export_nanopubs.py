@@ -109,17 +109,19 @@ def build_jsonld(np_doc: dict[str, Any]) -> dict[str, Any]:
         ev_nodes: list[dict[str, Any]] = []
         for ev in prov.get("evidence_bindings") or []:
             loc = ev.get("locator") or {}
-            ev_nodes.append(
-                {
-                    "@id": f"{np_uri}#{ev.get('evidence_id') or 'ev'}",
-                    "@type": "oa:TextQuoteSelector",
-                    "oa:exact": ev.get("evidence_quote"),
-                    "scipred:passageId": ev.get("passage_id"),
-                    "scipred:sentenceIds": ev.get("sentence_ids") or [],
-                    "scipred:supportsAspect": ev.get("supports_aspect"),
-                    "scipred:locator": loc,
-                }
-            )
+            ev_node: dict[str, Any] = {
+                "@id": f"{np_uri}#{ev.get('evidence_id') or 'ev'}",
+                "@type": "oa:TextQuoteSelector",
+                "oa:exact": ev.get("evidence_quote"),
+                "scipred:passageId": ev.get("passage_id"),
+                "scipred:sentenceIds": ev.get("sentence_ids") or [],
+                "scipred:supportsAspect": ev.get("supports_aspect"),
+                "scipred:locator": loc,
+            }
+            if isinstance(ev.get("char_span"), list) and len(ev["char_span"]) == 2:
+                ev_node["oa:start"] = ev["char_span"][0]
+                ev_node["oa:end"] = ev["char_span"][1]
+            ev_nodes.append(ev_node)
         prov_nodes: list[dict[str, Any]] = [
             {
                 "@id": a_graph,
@@ -270,6 +272,122 @@ def build_trig(np_doc: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def build_nquads(np_doc: dict[str, Any]) -> str:
+    """Serialize Nanopublications to strict W3C RDF 1.1 N-Quads (one `<S> <P> <O> <G> .` per line)."""
+    base_ns = str(np_doc.get("base_namespace") or "https://purl.org/nanopub/temp/bohr-np/")
+    src_doc = np_doc.get("source_document") or {}
+    NP = "http://www.nanopub.org/nschema#"
+    RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+    RDFS = "http://www.w3.org/2000/01/rdf-schema#"
+    PROV = "http://www.w3.org/ns/prov#"
+    DCT = "http://purl.org/dc/terms/"
+    OA = "http://www.w3.org/ns/oa#"
+    XSD = "http://www.w3.org/2001/XMLSchema#"
+    SCIPRED = "https://purl.org/nanopub/vocab/scipred#"
+
+    quads: list[str] = []
+    for item in np_doc.get("nanopublications") or []:
+        np_id = item.get("np_id") or "NP-UNKNOWN"
+        np_uri = safe_uri(str(item.get("uri") or (item.get("head") or {}).get("np_uri") or np_id), base_ns)
+        head = item.get("head") or {}
+        assertion = item.get("assertion") or {}
+        prov = item.get("provenance") or {}
+        pub = item.get("pubinfo") or {}
+
+        a_g = f"{np_uri}{head.get('assertion_graph') or '#assertion'}"
+        p_g = f"{np_uri}{head.get('provenance_graph') or '#provenance'}"
+        i_g = f"{np_uri}{head.get('pubinfo_graph') or '#pubinfo'}"
+        h_g = f"{np_uri}#Head"
+
+        subj = assertion.get("subject") or {}
+        pred = assertion.get("predicate") or {}
+        obj = assertion.get("object") or {}
+        cond = assertion.get("conditions_and_scope") or {}
+
+        subj_uri = safe_uri(str(subj.get("identifier") or subj.get("label") or f"{np_id}-subj"), base_ns + "entity/")
+        obj_uri = safe_uri(str(obj.get("identifier") or obj.get("label") or f"{np_id}-obj"), base_ns + "entity/")
+        pred_uri = safe_uri(str(pred.get("uri") or f"{SCIPRED}{pred.get('id') or 'relatedTo'}"))
+        attr_src = prov.get("attributed_source") or src_doc
+        src_uri = safe_uri(str(attr_src.get("source_id") or src_doc.get("source_id") or np_id), base_ns + "source/")
+
+        # Head graph
+        quads.append(f"<{np_uri}> <{RDF_TYPE}> <{NP}Nanopublication> <{h_g}> .")
+        quads.append(f"<{np_uri}> <{NP}hasAssertion> <{a_g}> <{h_g}> .")
+        quads.append(f"<{np_uri}> <{NP}hasProvenance> <{p_g}> <{h_g}> .")
+        quads.append(f"<{np_uri}> <{NP}hasPublicationInfo> <{i_g}> <{h_g}> .")
+
+        # Assertion graph
+        quads.append(f"<{subj_uri}> <{pred_uri}> <{obj_uri}> <{a_g}> .")
+        quads.append(f"<{subj_uri}> <{RDFS}label> {trig_escape_literal(subj.get('label'))} <{a_g}> .")
+        quads.append(f"<{obj_uri}> <{RDFS}label> {trig_escape_literal(obj.get('label'))} <{a_g}> .")
+        quads.append(f"<{np_uri}#assertionMeta> <{RDF_TYPE}> <{SCIPRED}ScientificAssertion> <{a_g}> .")
+        quads.append(f"<{np_uri}#assertionMeta> <{RDFS}comment> {trig_escape_literal(assertion.get('statement'))} <{a_g}> .")
+        quads.append(f"<{np_uri}#assertionMeta> <{SCIPRED}epistemicStatus> {trig_escape_literal(assertion.get('epistemic_status'))} <{a_g}> .")
+        for c_txt in cond.get("conditions") or []:
+            quads.append(f"<{np_uri}#assertionMeta> <{SCIPRED}condition> {trig_escape_literal(c_txt)} <{a_g}> .")
+
+        # Provenance graph
+        quads.append(f"<{a_g}> <{PROV}wasDerivedFrom> <{src_uri}> <{p_g}> .")
+        quads.append(f"<{a_g}> <{SCIPRED}evidenceType> {trig_escape_literal(prov.get('evidence_type'))} <{p_g}> .")
+        quads.append(f"<{a_g}> <{SCIPRED}confidence> {trig_escape_literal(prov.get('confidence'))} <{p_g}> .")
+        for ev in prov.get("evidence_bindings") or []:
+            ev_uri = f"{np_uri}#{ev.get('evidence_id') or 'ev'}"
+            quads.append(f"<{a_g}> <{SCIPRED}hasEvidenceBinding> <{ev_uri}> <{p_g}> .")
+            quads.append(f"<{ev_uri}> <{RDF_TYPE}> <{OA}TextQuoteSelector> <{p_g}> .")
+            quads.append(f"<{ev_uri}> <{OA}exact> {trig_escape_literal(ev.get('evidence_quote'))} <{p_g}> .")
+            quads.append(f"<{ev_uri}> <{SCIPRED}passageId> {trig_escape_literal(ev.get('passage_id'))} <{p_g}> .")
+            if isinstance(ev.get("char_span"), list) and len(ev["char_span"]) == 2:
+                quads.append(f'<{ev_uri}> <{OA}start> "{ev["char_span"][0]}"^^<{XSD}integer> <{p_g}> .')
+                quads.append(f'<{ev_uri}> <{OA}end> "{ev["char_span"][1]}"^^<{XSD}integer> <{p_g}> .')
+
+        # PublicationInfo graph
+        quads.append(f"<{np_uri}> <{DCT}created> {trig_escape_literal(pub.get('created_at'))}^^<{XSD}dateTime> <{i_g}> .")
+        quads.append(f"<{np_uri}> <{DCT}creator> {trig_escape_literal(pub.get('creator'))} <{i_g}> .")
+        quads.append(f"<{np_uri}> <{DCT}license> {trig_escape_literal(pub.get('license'))} <{i_g}> .")
+    return "\n".join(quads) + ("\n" if quads else "")
+
+
+NQUAD_LINE_RE = re.compile(
+    r'^<[^<>\s"]+>\s+<[^<>\s"]+>\s+(?:<[^<>\s"]+>|"(?:[^"\\]|\\.)*"(?:\^\^<[^<>\s"]+>|@[a-zA-Z]+(?:-[a-zA-Z0-9]+)*)?)\s+<[^<>\s"]+>\s+\.$'
+)
+
+
+def verify_rdf_roundtrip(trig_text: str, nq_text: str) -> dict[str, Any]:
+    """Validate TriG and N-Quads via `rdflib` if installed, else strict line-level EBNF + brace/quote checker."""
+    trig_check = verify_trig_syntax(trig_text)
+    nq_lines = [ln.strip() for ln in nq_text.splitlines() if ln.strip()]
+    bad_nq = [i + 1 for i, ln in enumerate(nq_lines) if not NQUAD_LINE_RE.match(ln)]
+
+    rdflib_result: dict[str, Any] | None = None
+    try:
+        import rdflib  # type: ignore
+
+        ds_trig = rdflib.Dataset()
+        ds_trig.parse(data=trig_text, format="trig")
+        ds_nq = rdflib.Dataset()
+        ds_nq.parse(data=nq_text, format="nquads")
+        rdflib_result = {
+            "backend": "rdflib",
+            "trig_parsed_quads": len(list(ds_trig.quads((None, None, None, None)))),
+            "nquads_parsed_quads": len(list(ds_nq.quads((None, None, None, None)))),
+            "valid": True,
+        }
+    except ImportError:
+        rdflib_result = None
+    except Exception as exc:
+        rdflib_result = {"backend": "rdflib", "valid": False, "error": str(exc)}
+
+    valid = bool(trig_check.get("valid")) and (len(bad_nq) == 0) and (rdflib_result is None or rdflib_result.get("valid"))
+    return {
+        "valid": valid,
+        "validation_backend": "rdflib+ebnf" if rdflib_result is not None else "stdlib_ebnf_validator",
+        "trig_syntax_check": trig_check,
+        "nquads_line_count": len(nq_lines),
+        "nquads_invalid_lines": bad_nq[:10],
+        "rdflib_roundtrip": rdflib_result,
+    }
+
+
 def verify_trig_syntax(trig_text: str) -> dict[str, Any]:
     """Verify @prefix declarations, balanced graph braces, and non-empty graph blocks."""
     prefixes = re.findall(r"^@prefix\s+([A-Za-z0-9_-]+):\s+<([^>]+)>\s+\.$", trig_text, flags=re.MULTILINE)
@@ -333,7 +451,20 @@ def render_markdown_report(np_doc: dict[str, Any]) -> str:
         evs = p.get("evidence_bindings") or []
         if evs:
             loc = evs[0].get("locator") or {}
-            loc_str = f"`{evs[0].get('passage_id')}` (p.{loc.get('pdf_page')}, {loc.get('section')})"
+            loc_parts: list[str] = []
+            if loc.get("pdf_page") is not None:
+                loc_parts.append(f"p.{loc['pdf_page']}")
+            elif loc.get("paragraph_id"):
+                loc_parts.append(f"JATS:{loc['paragraph_id']}")
+            elif loc.get("start_line") is not None:
+                end_l = loc.get("end_line")
+                loc_parts.append(f"L{loc['start_line']}-L{end_l}" if end_l and end_l != loc["start_line"] else f"L{loc['start_line']}")
+            if loc.get("section"):
+                loc_parts.append(str(loc["section"]))
+            if isinstance(evs[0].get("char_span"), list) and len(evs[0]["char_span"]) == 2:
+                loc_parts.append(f"chars {evs[0]['char_span'][0]}..{evs[0]['char_span'][1]}")
+            loc_meta = ", ".join(loc_parts) if loc_parts else "source_span"
+            loc_str = f"`{evs[0].get('passage_id')}` ({loc_meta})"
             quote = str(evs[0].get("evidence_quote") or "").replace("|", "\\|")[:100]
             ev_cell = f"{loc_str}: \"{quote}\""
         else:
@@ -358,6 +489,7 @@ def main() -> int:
     parser.add_argument("--nanopubs", required=True, help="Path to nanopubs.json.")
     parser.add_argument("--out-jsonld", required=True, help="Output path for nanopubs.jsonld.")
     parser.add_argument("--out-trig", required=True, help="Output path for nanopubs.trig.")
+    parser.add_argument("--out-nq", default=None, help="Optional output path for W3C N-Quads nanopubs.nq.")
     parser.add_argument("--out-md", required=True, help="Output path for nanopubs_report.md.")
     args = parser.parse_args()
 
@@ -368,32 +500,38 @@ def main() -> int:
     roundtrip = json.loads(jsonld_text)
 
     trig_text = build_trig(np_doc)
-    trig_check = verify_trig_syntax(trig_text)
+    nq_text = build_nquads(np_doc)
+    rdf_check = verify_rdf_roundtrip(trig_text, nq_text)
 
     md_text = render_markdown_report(np_doc)
 
     p_jsonld = Path(args.out_jsonld)
     p_trig = Path(args.out_trig)
     p_md = Path(args.out_md)
-    for p in (p_jsonld, p_trig, p_md):
+    p_nq = Path(args.out_nq) if args.out_nq else None
+    for p in [p_jsonld, p_trig, p_md] + ([p_nq] if p_nq else []):
         p.parent.mkdir(parents=True, exist_ok=True)
 
     p_jsonld.write_text(jsonld_text, encoding="utf-8")
     p_trig.write_text(trig_text, encoding="utf-8")
+    if p_nq:
+        p_nq.write_text(nq_text, encoding="utf-8")
     p_md.write_text(md_text, encoding="utf-8")
 
     summary = {
-        "status": "ok" if trig_check.get("valid") else "export_warning",
+        "status": "ok" if rdf_check.get("valid") else "export_warning",
         "nanopublication_count": len(np_doc.get("nanopublications") or []),
         "jsonld_roundtrip_valid": isinstance(roundtrip.get("@graph"), list),
         "jsonld_named_subgraphs": len(roundtrip.get("@graph") or []),
-        "trig_syntax_check": trig_check,
+        "rdf_roundtrip_check": rdf_check,
+        "trig_syntax_check": rdf_check["trig_syntax_check"],
         "out_jsonld": p_jsonld.as_posix(),
         "out_trig": p_trig.as_posix(),
+        "out_nq": p_nq.as_posix() if p_nq else None,
         "out_md": p_md.as_posix(),
     }
     print(json.dumps(summary, ensure_ascii=False, indent=2))
-    return 0 if trig_check.get("valid") else 1
+    return 0 if rdf_check.get("valid") else 1
 
 
 if __name__ == "__main__":

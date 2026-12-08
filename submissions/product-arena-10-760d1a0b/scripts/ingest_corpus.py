@@ -1146,6 +1146,8 @@ def ingest_directory(input_dir: Path, case_json_path: Path | None = None) -> dic
             }
         )
 
+    cross_paper_overlaps = compute_cross_paper_candidate_overlaps(final_sources)
+
     return {
         "case_id": case_data.get("case_id") or case_data.get("id") or "local-kg-case",
         "input_dir": input_dir.as_posix(),
@@ -1155,10 +1157,124 @@ def ingest_directory(input_dir: Path, case_json_path: Path | None = None) -> dic
         "total_paragraph_count": total_paragraphs,
         "xml_formula_enriched_paragraphs": xml_formula_paragraphs,
         "same_paper_multiformat_dedup_records": dedup_records,
+        "cross_paper_candidate_overlaps": cross_paper_overlaps,
         "alias_to_canonical_source_id": alias_to_canonical,
         "sources": final_sources,
         "ingestion_boundaries": boundaries,
     }
+
+
+OVERLAP_STOPWORDS = {
+    "the", "and", "for", "with", "that", "this", "from", "were", "have", "been", "into", "over",
+    "under", "between", "using", "used", "based", "high", "low", "also", "such", "more", "most",
+    "than", "both", "each", "other", "these", "those", "their", "while", "where", "which", "when",
+    "study", "paper", "work", "method", "methods", "results", "result", "data", "analysis",
+    "figure", "table", "section", "model", "system", "approach", "experiment", "experimental",
+    "performance", "different", "compared", "showed", "shown", "demonstrated", "proposed",
+}
+NUMERIC_UNIT_SNIPPET_RE = re.compile(
+    r"\b\d+(?:\.\d+)?\s*(?:k?v|mv|kv|hz|khz|mhz|mm|cm|um|µm|nm|m/s|mm/s|kpa|mpa|pa|n|mn|g|kg|°c|k|%|ms|s|w|mw)\b",
+    re.IGNORECASE,
+)
+ACRONYM_DEF_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9\- ]{3,45}?)\s*\(([A-Z][A-Z0-9\-]{1,7})\)")
+
+
+def compute_cross_paper_candidate_overlaps(final_sources: list[dict[str, Any]], max_items: int = 20) -> list[dict[str, Any]]:
+    """Deterministically surface candidate shared scientific terms & acronyms appearing in >= 2 distinct papers,
+    alongside per-paper paragraph anchors and nearby numeric/condition cues so the agent can separate shared abstract
+    concepts from non-mergeable paper-specific instances."""
+    if len(final_sources) < 2:
+        return []
+
+    term_hits: dict[str, dict[str, dict[str, Any]]] = {}
+    acronym_map: dict[str, set[str]] = {}
+
+    for src in final_sources:
+        sid = src["source_id"]
+        for para in src.get("paragraphs") or []:
+            pid = para["paragraph_id"]
+            text = para.get("text") or ""
+            if not text:
+                continue
+            nums = NUMERIC_UNIT_SNIPPET_RE.findall(text)[:6]
+
+            # 1. Parenthetical acronym definitions: Full Name (ABBR)
+            for full_raw, abbr in ACRONYM_DEF_RE.findall(text):
+                full_clean = " ".join(full_raw.strip().split()[-4:]).lower()
+                if len(full_clean) >= 4:
+                    acronym_map.setdefault(abbr, set()).add(full_clean)
+                    key = f"{abbr.lower()}::{full_clean}"
+                    bucket = term_hits.setdefault(abbr, {}).setdefault(sid, {"surface_forms": set(), "pids": [], "numeric_cues": set()})
+                    bucket["surface_forms"].add(f"{full_clean} ({abbr})")
+                    if pid not in bucket["pids"]:
+                        bucket["pids"].append(pid)
+                    bucket["numeric_cues"].update(nums)
+
+            # 2. Significant domain bigrams and unigrams
+            tokens = [t.lower() for t in re.findall(r"[A-Za-z][A-Za-z0-9\-]{2,}", text)]
+            seen_in_para: set[str] = set()
+            for i, tok in enumerate(tokens):
+                if tok not in OVERLAP_STOPWORDS and len(tok) >= 5:
+                    seen_in_para.add(tok)
+                if i + 1 < len(tokens):
+                    t2 = tokens[i + 1]
+                    if tok not in OVERLAP_STOPWORDS and t2 not in OVERLAP_STOPWORDS and len(tok) >= 3 and len(t2) >= 3:
+                        seen_in_para.add(f"{tok} {t2}")
+
+            for cand in seen_in_para:
+                bucket = term_hits.setdefault(cand, {}).setdefault(sid, {"surface_forms": set(), "pids": [], "numeric_cues": set()})
+                bucket["surface_forms"].add(cand)
+                if pid not in bucket["pids"]:
+                    bucket["pids"].append(pid)
+                bucket["numeric_cues"].update(nums)
+
+    overlaps: list[dict[str, Any]] = []
+    for term, by_sid in term_hits.items():
+        if len(by_sid) < 2:
+            continue
+        is_bigram_or_abbr = (" " in term) or term.isupper()
+        total_pids = sum(len(v["pids"]) for v in by_sid.values())
+        per_paper_nums = [sorted(v["numeric_cues"]) for v in by_sid.values()]
+        divergent_nums = len({tuple(x) for x in per_paper_nums if x}) >= 2
+
+        score = (3 if is_bigram_or_abbr else 1) * min(total_pids, 8) + (2 if divergent_nums else 0)
+        overlaps.append(
+            {
+                "candidate_term": term,
+                "canonical_source_count": len(by_sid),
+                "total_paragraph_hits": total_pids,
+                "has_divergent_numeric_conditions": divergent_nums,
+                "alignment_hint": (
+                    "Candidate shared abstract concept — keep paper-specific numeric conditions/instances separate in non_merged_boundaries!"
+                    if divergent_nums
+                    else "Candidate shared domain term across papers — verify semantic equivalence before merging."
+                ),
+                "per_paper_anchors": {
+                    sid: {
+                        "paragraph_ids": info["pids"][:5],
+                        "surface_forms": sorted(info["surface_forms"])[:4],
+                        "nearby_numeric_cues": sorted(info["numeric_cues"])[:5],
+                    }
+                    for sid, info in by_sid.items()
+                },
+                "_score": score,
+            }
+        )
+
+    # Prefer bigrams/acronyms over subsumed unigrams
+    overlaps.sort(key=lambda x: (-x["_score"], -x["total_paragraph_hits"], x["candidate_term"]))
+    selected: list[dict[str, Any]] = []
+    chosen_terms: list[str] = []
+    for item in overlaps:
+        t = item["candidate_term"]
+        if " " not in t and not t.isupper() and any(t in ct for ct in chosen_terms):
+            continue
+        item.pop("_score", None)
+        selected.append(item)
+        chosen_terms.append(t)
+        if len(selected) >= max_items:
+            break
+    return selected
 
 
 def render_corpus_summary_md(corpus: dict[str, Any]) -> str:
@@ -1194,6 +1310,26 @@ def render_corpus_summary_md(corpus: dict[str, Any]) -> str:
         for d in corpus["same_paper_multiformat_dedup_records"]:
             lines.append(
                 f"- **`{d['canonical_source_id']}`**: unified `{d['merged_alternate_view']}` (`{d['format']}`) with `{d['primary_view']}` — {d['reason']}"
+            )
+
+    if corpus.get("cross_paper_candidate_overlaps"):
+        lines.extend(
+            [
+                "",
+                "## 2.5 Cross-Paper Candidate Alignment & Boundary Signals (Pre-Computed)",
+                "",
+                "| Candidate Term | Papers | Divergent Numeric Conditions? | Per-Paper Anchors (`source_id: pids`) |",
+                "|---|---:|---|---|",
+            ]
+        )
+        for ov in corpus["cross_paper_candidate_overlaps"][:12]:
+            anc = "; ".join(
+                f"`{sid}`: {', '.join(info['paragraph_ids'][:3])}"
+                + (f" [{', '.join(info['nearby_numeric_cues'][:2])}]" if info["nearby_numeric_cues"] else "")
+                for sid, info in ov["per_paper_anchors"].items()
+            )
+            lines.append(
+                f"| `{ov['candidate_term']}` | {ov['canonical_source_count']} | `{ov['has_divergent_numeric_conditions']}` | {anc} |"
             )
 
     lines.extend(["", "## 3. Paragraph Provenance Index Preview", ""])

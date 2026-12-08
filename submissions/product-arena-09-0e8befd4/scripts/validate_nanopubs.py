@@ -38,6 +38,11 @@ MULTI_SENT_RE = re.compile(r"[.!?。！？]\s+[A-Z\u4e00-\u9fff]")
 CITATION_MARKER_RE = re.compile(
     r"(?:\[\s*\d+(?:\s*[,–\-]\s*\d+)*\s*\]|\([A-Z][A-Za-z\-]+\s+et\s+al\.?,?\s*(?:19|20)\d{2}[a-z]?\))"
 )
+THIRD_PARTY_ATTRIBUTION_RE = re.compile(
+    r"\b(?:et\s+al\.?\s*(?:\[\d+\]|\(\d{4}\))?\s*(?:reported|showed|demonstrated|found|proposed|observed)|"
+    r"previous\s+(?:studies|work|works|research)|prior\s+(?:studies|work|research)|earlier\s+studies)\b",
+    re.IGNORECASE,
+)
 NUMBER_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9_])[-+]?\d+(?:,\d{3})*(?:\.\d+)?(?![0-9.])")
 
 
@@ -631,6 +636,9 @@ def main() -> int:
                     )
 
                 q_words = len(re.findall(r"[A-Za-z0-9]+", quote))
+                q_sent_count = len([s for s in re.split(r"[.!?。！？]\s+", quote.strip()) if s.strip()])
+                src_len = max(1, len(src_text))
+                coverage_ratio = len(quote) / src_len
                 if q_words > 120 or len(quote) > 650:
                     add_finding(
                         "warning",
@@ -639,13 +647,21 @@ def main() -> int:
                         f"Binding #{b_idx} quote is overly broad ({q_words} words, {len(quote)} chars); trim to minimum sufficient evidence span.",
                         np_id,
                     )
+                elif q_sent_count > 2 and coverage_ratio >= 0.80 and len(src_text) >= 320:
+                    add_finding(
+                        "warning",
+                        "evidence_alignment",
+                        "EVIDENCE_QUOTE_TOO_BROAD",
+                        f"Binding #{b_idx} copies {coverage_ratio:.0%} of passage '{pid}' ({q_sent_count} sentences); narrow to the minimum sufficient clause supporting this atomic assertion.",
+                        np_id,
+                    )
 
-                if CITATION_MARKER_RE.search(quote) and ev_type == "direct_evidence":
+                if (CITATION_MARKER_RE.search(quote) or THIRD_PARTY_ATTRIBUTION_RE.search(quote)) and ev_type == "direct_evidence":
                     add_finding(
                         "warning",
                         "evidence_alignment",
                         "CITATION_MARKER_IN_DIRECT_EVIDENCE",
-                        f"Binding #{b_idx} quote contains citation marker(s) while evidence_type is 'direct_evidence'; verify claim is not prior cited work.",
+                        f"Binding #{b_idx} quote contains citation or third-party attribution while evidence_type is 'direct_evidence'; verify whether evidence_type should be 'cited_claim'.",
                         np_id,
                     )
 

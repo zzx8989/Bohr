@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections import deque
 from pathlib import Path
@@ -29,7 +30,7 @@ from xml.sax.saxutils import escape as xml_escape
 def build_default_queries(kg: dict[str, Any]) -> list[dict[str, Any]]:
     """Construct 4 tailored queries grounded in the actual graph structure when no custom file is given."""
     merged = kg.get("alignment_ledger", {}).get("merged_concepts", [])
-    concept_kw = merged[0]["canonical_name"] if merged else ""
+    concept_kw = merged[0].get("canonical_name", "") if merged else ""
     return [
         {
             "query_id": "Q1",
@@ -344,6 +345,98 @@ def run_single_query(g: GraphIndex, q: dict[str, Any]) -> dict[str, Any]:
             f"and {unrep_cnt} unreported/out-of-package data boundary item(s)."
         )
 
+    elif qtype == "keyword_evidence_subgraph":
+        raw_kws = params.get("keywords") or ([kw] if kw else [])
+        kws = [str(k).strip().lower() for k in raw_kws if str(k).strip()]
+        seed_nodes = set()
+        for nid, node in g.nodes.items():
+            hay = " ".join(
+                [str(node.get("canonical_name") or ""), str(node.get("description") or "")]
+                + [str(a) for a in (node.get("aliases") or [])]
+            ).lower()
+            if not kws or any(k in hay for k in kws):
+                seed_nodes.add(nid)
+        matched_nodes.update(seed_nodes)
+        frontier = deque([(nid, 0) for nid in sorted(seed_nodes)])
+        visited = set(seed_nodes)
+        while frontier:
+            curr, depth = frontier.popleft()
+            if depth >= max_hops:
+                continue
+            for e in g.out_adj.get(curr, []) + g.in_adj.get(curr, []):
+                matched_edges.add(e["id"])
+                nbr = e["target"] if e["source"] == curr else e["source"]
+                matched_nodes.add(nbr)
+                paths.append(
+                    f"{e['source']}({g.nodes[e['source']]['canonical_name']}) "
+                    f"--[{e['relation_type']} | {e['applicability_condition']}]--> "
+                    f"{e['target']}({g.nodes[e['target']]['canonical_name']})"
+                )
+                if nbr not in visited:
+                    visited.add(nbr)
+                    frontier.append((nbr, depth + 1))
+        paths = list(dict.fromkeys(paths))[:25]
+        for nm in all_non_merged:
+            if any(kid in matched_nodes for kid in nm.get("kept_separate_node_ids", [])):
+                boundaries_hit.append(nm)
+        for ur in all_undet:
+            if ur.get("subject_node_id") in matched_nodes or ur.get("object_node_id") in matched_nodes:
+                undetermined_hit.append(ur)
+        summary = (
+            f"Retrieved {len(matched_nodes)} node(s) and {len(matched_edges)} directed edge(s) for keyword(s) {kws or ['*']} "
+            f"(within {max_hops} hops), hitting {len(boundaries_hit)} non-merged boundary record(s) and {len(undetermined_hit)} undetermined relation(s)."
+        )
+
+    elif qtype == "entity_shortest_paths":
+        s_id = str(params.get("start_node_id") or "").strip()
+        e_id = str(params.get("end_node_id") or "").strip()
+        s_kw = str(params.get("start_keyword") or "").strip().lower()
+        e_kw = str(params.get("end_keyword") or "").strip().lower()
+        start_cands = [s_id] if s_id in g.nodes else [
+            nid for nid, n in g.nodes.items()
+            if s_kw and (s_kw in n["canonical_name"].lower() or any(s_kw in a.lower() for a in n.get("aliases", [])))
+        ]
+        end_cands = {e_id} if e_id in g.nodes else {
+            nid for nid, n in g.nodes.items()
+            if e_kw and (e_kw in n["canonical_name"].lower() or any(e_kw in a.lower() for a in n.get("aliases", [])))
+        }
+        for sc in start_cands:
+            queue_sp: deque[tuple[str, list[str], list[str]]] = deque([(sc, [sc], [])])
+            seen_sp = {sc}
+            while queue_sp:
+                curr, n_chain, e_chain = queue_sp.popleft()
+                if len(e_chain) >= max_hops + 2:
+                    continue
+                for e in g.out_adj.get(curr, []) + g.in_adj.get(curr, []):
+                    nxt = e["target"] if e["source"] == curr else e["source"]
+                    if nxt in n_chain or nxt not in g.nodes:
+                        continue
+                    arrow = f"--[{e['relation_type']} | {e['applicability_condition']}]-->" if e["source"] == curr else f"<--[{e['relation_type']} | {e['applicability_condition']}]--"
+                    new_n = n_chain + [nxt]
+                    new_e = e_chain + [(e["id"], arrow)]
+                    if nxt in end_cands:
+                        matched_nodes.update(new_n)
+                        matched_edges.update(eid for eid, _ in new_e)
+                        parts = [f"{new_n[0]}({g.nodes[new_n[0]]['canonical_name']})"]
+                        for idx_step, (_, arr) in enumerate(new_e):
+                            tn = g.nodes[new_n[idx_step + 1]]
+                            parts.append(f"{arr} {tn['id']}({tn['canonical_name']})")
+                        paths.append(" ".join(parts))
+                    elif nxt not in seen_sp:
+                        seen_sp.add(nxt)
+                        queue_sp.append((nxt, new_n, new_e))
+        paths = list(dict.fromkeys(paths))[:20]
+        for nm in all_non_merged:
+            if any(kid in matched_nodes for kid in nm.get("kept_separate_node_ids", [])):
+                boundaries_hit.append(nm)
+        for ur in all_undet:
+            if ur.get("subject_node_id") in matched_nodes or ur.get("object_node_id") in matched_nodes:
+                undetermined_hit.append(ur)
+        summary = (
+            f"Found {len(paths)} provenance-bound path(s) connecting {start_cands[:3]} to {sorted(end_cands)[:3]} "
+            f"({len(matched_nodes)} nodes, {len(matched_edges)} edges; {len(undetermined_hit)} undetermined boundary links)."
+        )
+
     else:  # provenance_and_role_audit / general ego query
         cited_nodes = [nid for nid, n in g.nodes.items() if n["mention_role"] == "cited_work_mention"]
         xml_nodes: list[str] = []
@@ -443,6 +536,84 @@ def export_graphml(kg: dict[str, Any], out_path: Path) -> None:
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def export_jsonld(kg: dict[str, Any], out_path: Path) -> None:
+    """Export standard JSON-LD 1.1 representation of the validated literature knowledge graph."""
+    doc = {
+        "@context": {
+            "kg": "https://purl.org/bohr/litkg#",
+            "prov": "http://www.w3.org/ns/prov#",
+            "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
+            "id": "@id",
+            "canonical_name": "rdfs:label",
+            "entity_type": "kg:entityType",
+            "node_scope": "kg:nodeScope",
+            "mention_role": "kg:mentionRole",
+            "relation_type": "kg:relationType",
+            "applicability_condition": "kg:applicabilityCondition",
+            "evidence": "prov:wasDerivedFrom",
+        },
+        "kg:caseId": kg.get("case_id"),
+        "kg:topic": kg.get("topic"),
+        "kg:sources": kg.get("sources", []),
+        "kg:alignmentLedger": kg.get("alignment_ledger", {}),
+        "kg:undeterminedRelations": kg.get("undetermined_relations", []),
+        "@graph": [
+            {
+                "@id": f"kg:node/{n['id']}",
+                "@type": f"kg:{n.get('entity_type', 'entity')}",
+                "canonical_name": n.get("canonical_name"),
+                "node_scope": n.get("node_scope"),
+                "mention_role": n.get("mention_role"),
+                "kg:aliases": n.get("aliases", []),
+                "kg:sourceIds": n.get("source_ids", []),
+                "evidence": n.get("evidence", []),
+            }
+            for n in kg.get("nodes", [])
+        ]
+        + [
+            {
+                "@id": f"kg:edge/{e['id']}",
+                "@type": "kg:DirectedConditionalEdge",
+                "kg:source": {"@id": f"kg:node/{e['source']}"},
+                "kg:target": {"@id": f"kg:node/{e['target']}"},
+                "relation_type": e.get("relation_type"),
+                "applicability_condition": e.get("applicability_condition"),
+                "evidence": e.get("evidence", []),
+            }
+            for e in kg.get("edges", [])
+        ],
+    }
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def render_mermaid_preview(kg: dict[str, Any], max_edges: int = 24) -> list[str]:
+    lines = ["", "## 2.3 Concept-Instance Layered Graph Preview (Mermaid)", "", "```mermaid", "flowchart LR"]
+    shown_nodes: set[str] = set()
+    edge_lines: list[str] = []
+    for e in (kg.get("edges") or [])[:max_edges]:
+        s = str(e["source"])
+        t = str(e["target"])
+        rel = str(e.get("relation_type", "rel")).replace('"', "'")
+        shown_nodes.add(s)
+        shown_nodes.add(t)
+        s_safe = re.sub(r"[^A-Za-z0-9_]", "_", s)
+        t_safe = re.sub(r"[^A-Za-z0-9_]", "_", t)
+        edge_lines.append(f'  {s_safe} -->|"{rel}"| {t_safe}')
+    node_map = {str(n["id"]): n for n in kg.get("nodes") or []}
+    for nid in sorted(shown_nodes):
+        n = node_map.get(nid, {})
+        safe = re.sub(r"[^A-Za-z0-9_]", "_", nid)
+        lbl = f"{nid}: {str(n.get('canonical_name', nid))[:36]}".replace('"', "'")
+        if n.get("node_scope") == "cross_paper_shared_concept":
+            lines.append(f'  {safe}(["{lbl} [Shared]"])')
+        else:
+            lines.append(f'  {safe}["{lbl}"]')
+    lines.extend(edge_lines)
+    lines.append("```")
+    return lines
+
+
 def render_report_md(kg: dict[str, Any], query_bundle: dict[str, Any], is_example: bool = False) -> str:
     stats = kg.get("stats", {})
     lines: list[str] = []
@@ -519,6 +690,9 @@ def render_report_md(kg: dict[str, Any], query_bundle: dict[str, Any], is_exampl
     else:
         lines.append("- *(No non-merged boundaries recorded.)*")
 
+    if kg.get("edges"):
+        lines.extend(render_mermaid_preview(kg))
+
     lines.extend(
         [
             "",
@@ -585,6 +759,7 @@ def main() -> int:
     parser.add_argument("--queries", default=None, help="Optional JSON file specifying >= 3 queries to run.")
     parser.add_argument("--out-queries", required=True, help="Output path for query_results.json.")
     parser.add_argument("--out-graphml", required=True, help="Output path for knowledge_graph.graphml.")
+    parser.add_argument("--out-jsonld", default=None, help="Optional output path for knowledge_graph.jsonld.")
     parser.add_argument("--out-md", required=True, help="Output path for kg_and_queries_report.md.")
     parser.add_argument("--example-banner", action="store_true", help="Prepend Example Only banner in Markdown report.")
     args = parser.parse_args()
@@ -626,6 +801,11 @@ def main() -> int:
     out_gml_path = Path(args.out_graphml)
     export_graphml(kg, out_gml_path)
 
+    out_jsonld_path: Path | None = None
+    if args.out_jsonld:
+        out_jsonld_path = Path(args.out_jsonld)
+        export_jsonld(kg, out_jsonld_path)
+
     out_md_path = Path(args.out_md)
     out_md_path.parent.mkdir(parents=True, exist_ok=True)
     out_md_path.write_text(render_report_md(kg, query_bundle, is_example=args.example_banner), encoding="utf-8")
@@ -648,6 +828,7 @@ def main() -> int:
                 ],
                 "out_queries": out_q_path.as_posix(),
                 "out_graphml": out_gml_path.as_posix(),
+                "out_jsonld": out_jsonld_path.as_posix() if out_jsonld_path else None,
                 "out_md": out_md_path.as_posix(),
             },
             ensure_ascii=False,
