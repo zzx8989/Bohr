@@ -2,110 +2,78 @@
 name: research-pdf-parser
 description: >-
   Layout-aware, provenance-preserving scientific PDF parser for double-column
-  papers, tables, equations, references, and degraded/encrypted documents.
-  Detects cover-page offsets, isolates running headers/footers and rotated
-  watermarks, reconstructs multi-column reading order, recovers PUA Symbol
-  glyphs and inline sub/superscripts, extracts text-layer tables, flags
-  vector-outlined/image tables and scanned/encrypted PDFs without fabricating
-  data, and builds Harbor-compliant result.json and baseline audit reports.
+  papers, complex tables (PyMuPDF native table grids, column-aligned colspan
+  HTML/Markdown, cross-page continued table stitching), equations, references,
+  and degraded/encrypted documents. Detects cover-page offsets and interpolates
+  printed page maps, isolates running headers/footers and rotated watermarks,
+  repairs pypdf 6.x same-column y-reset collisions, stitches wrapped references,
+  recovers PUA Symbol glyphs and inline sub/superscripts, saves high-DPI visual
+  crops and auto-OCRs non-text tables/scanned pages when available without
+  fabricating data, and builds Harbor-compliant result.json.
 ---
 
 # 科研 PDF 文献文档解析 Skill（`research-pdf-parser`）
 
-本 Skill 用于将真实科研 PDF（单栏/双栏论文、带公式与表格的期刊文章、含封面偏移或加密限制的学位论文）解析为**提得全、排得对、拆得清、核得回**的结构化 JSON 与可继续阅读/计算的 Markdown，并对每个元素保留物理页码、论文印刷页码与几何坐标定位；对矢量转曲表格、图片型表格、加密 PDF 与扫描页如实标注边界与接管方式，**绝不靠猜测补齐**。
+本 Skill 用于将真实科研 PDF（单栏/双栏论文、含合并单元格/跨页续表与编号公式的期刊文章、含封面偏移或加密限制的学位论文）解析为**提得全、排得对、拆得清、核得回**的结构化 JSON 与可继续阅读/计算的 Markdown（附带保留合并单元格的 HTML 表格与非文本区域高清视觉裁剪），并对每个元素保留物理页码、论文印刷页码与几何坐标定位；对矢量转曲表格、图片型表格、加密 PDF 与扫描页如实标注边界，**绝不靠猜测补齐**。
 
 ## 1. 适用范围与触发条件
 
 当遇到以下任意任务时启用本 Skill：
 - 在 Harbor 评测环境中运行 `阅读01｜文献文档解析`（读取 `/input/case.json`、`task.md` 及真实 PDF，输出至 `/app/output/`）；
-- 解析双栏/多栏科研论文，需要修正跨栏串读、页眉页脚混入正文、图表题注在句中截断、跨行连字符断词与连字（ligature）失真；
-- 需要抽取或定位论文的章节层级、表格、编号公式（含上下标与 PUA Symbol 字体恢复）、参考文献，或识别“图片型/转曲型表格”、封面页码偏移与加密/扫描文档边界。
+- 解析双栏/多栏科研论文，修正跨栏串读、`pypdf` 同栏坐标碰撞、页眉页脚/旋转水印混入正文、图表题注在句中截断、跨行连字符断词与连字（ligature）失真；
+- 提取复杂表格（PyMuPDF 原生表格网格 / 几何列聚类对齐 + `colspan` HTML/Markdown + 跨页续表自动拼接）、多级章节、编号公式（PUA Symbol 字体与上下标恢复）与续行拼接的完整参考文献，或诚实处理加密/扫描 PDF 边界。
 
-## 2. 输入与输出规范
+## 2. 依赖与极速预算铁律（Harbor 64 请求 / 900 秒限制）
 
-### 输入
-- **Harbor 环境**：`/input/case.json`、`task.md` 及 `/input/`（或 `/app/work/`）下的原始 `.pdf` 文件（无预提取答案层）。
-- **本地科研项目**：用户指定的本地 PDF 文件路径。
+- **解析后端自适应链**：Python 3.9+；`parse_pdf.py` 启动时自动探测环境，优先调用 `fitz`（PyMuPDF，启用原生 `find_tables()` 与高清裁剪）并无缝降级至纯 `pypdf` 几何坐标引擎（内置 `pypdf 6.x` 同栏 `tm[5]` 坐标回跳修复与 `/ImX Do` 图像框解析），零强制外部依赖；加 `--ocr-auto` 时在容器装有 `tesseract` 时自动执行局部裁剪 OCR 与后处理。
+- **路径与极速执行纪律**：
+  - 设 `<SKILL_DIR>` 为当前读取到本 `SKILL.md` 所在的真实目录（可能位于 `/skills/weekly-skill`、`/app/submission` 或 `.dsh/skills/research-pdf-parser`）。
+  - **严禁探索 Skill 目录、探环境或装包**：禁止列举 `<SKILL_DIR>`、禁止先跑 `probe_env.py` 或手写 `import fitz/pypdf` 探测、禁止读取 `README.md`/`references/`/`templates/`/`examples/`/`.py` 源码、**严禁运行 `pip install`**。
+  - **严禁逐页重抽 PDF 或手写重构脚本**：**严禁自行运行 `pypdf.PdfReader().pages[i].extract_text()` 逐页核对全篇，严禁编写 `rebuild.py`、`content.py`、`patch.py` 等脚本覆盖 `parse_pdf.py` 产物**！
+  - **一步早存盘 + 通过即停机（STOP IMMEDIATELY）**：在步骤 1 用一条连续命令同时生成 `parsed_document.json`、`parsed_document.md`、`audit_report.md` 与 `/app/output/result.json`；步骤 2 读取 `audit_report.md` 确认 `items_missing_page_provenance == 0` 且 `/app/output/result.json` 存在后，**立即输出精简总结并结束任务**（仅当 `/input/task.md` 明确提出具体科研问答题目时，才从 `parsed_document.json` 提取答案追加 `--overrides-json`）。
 
-### 输出（Harbor 环境写入 `/app/output/`；本地模式写入指定输出目录）
-1. **`parsed_document.json`**：包含 `metadata`、`page_map`（PDF 页码 ↔ 印刷页码）、`sections`、`paragraphs`、`tables`、`equations`、`figures`、`references`、`repair_stats` 与 `boundaries_and_uncertainty`，每条记录均带 `pdf_page` 与 `bbox`。
-2. **`parsed_document.md`**：按真实阅读顺序组织的 Markdown 稿件（含 `[P-xxxx | p.X | paper p.Y]` 定位锚点、提取表格、公式清单及 `[UNPARSED NON-TEXT TABLE]` / `[KERNING_CHECK]` 边界标记）。
-3. **`audit_report.json` & `audit_report.md`**：与同 PDF 原始 `pypdf` 朴素抽取基线的可核验量化对照报告。
-4. **`result.json`**（Harbor 契约必需）：保留 `/input/case.json` 中全部 `output_contract` 字段和 `case_id`，并写入 `status`（`completed` / `partial` / `failed`）、`reading_result`、`evidence_and_boundaries`、`run_status` 与 `audit_summary`。
+## 3. 标准执行流程（2-Step Atomic Fast Closed-Loop Workflow）
 
-## 3. 依赖与路径约定
-
-- **Python 环境**：Python 3.9+。
-- **解析后端自适应链**：
-  - 优先使用 `fitz`（PyMuPDF，若容器已预装）获取精确字符包围盒与矢量/图像块信息；
-  - 若未安装 `fitz`，自动降级为纯 `pypdf`（`cm @ tm` `visitor_text` 几何引擎 + 内容流 `/ImX Do` 图像框解析），不依赖 `pdfplumber` 或联网安装；
-  - 若提供 `--ocr` 且环境中存在 `pdftoppm` + `tesseract` + `Pillow`，可对无文字层扫描页或非文本表格区域执行局部裁剪 OCR（输出标为 `ocr_extracted_table` / `ocr_full_page`）。
-  - 解密支持：若存在 `cryptography` 或 `fitz`，可自动尝试空密码解锁权限受限 PDF（或通过 `--password` 传入密码）；缺少解密依赖时优雅捕获并返回结构化边界警告，不崩溃。
-- **路径规则**：设 `<SKILL_DIR>` 为本 `SKILL.md` 所在目录（Harbor 中为 `/skills/weekly-skill`）。调用所有脚本与参考文件均以 `<SKILL_DIR>` 拼接相对路径，**禁止硬编码任何个人本机路径**。
-
-## 4. 标准执行流程（Closed-Loop Workflow）
-
-> **核心铁律**：只读取真实 PDF 内容与几何坐标；对不可靠/未解析部分如实写入 `boundaries_and_uncertainty`，**绝不凭领域常识或题面标签编造正文、表格数值或公式**。
-
-### 步骤 1：读取契约与探测环境能力
-1. 若存在 `/input/case.json` 与 `task.md`，先完整读取，确认 `case_id`、目标 PDF 路径、`output_contract` 字段及特定解析焦点（多栏/表格/公式/扫描页）。
-2. 阅读 `<SKILL_DIR>/references/parsing_quality_rubric.md` 与 `<SKILL_DIR>/references/harbor_contract.md`。
-3. 运行能力探测脚本，确认可用后端与 OCR 能力：
+### 步骤 1：原子化运行解析 + 基线审计 + Harbor `result.json` 组装
+读取 `/input/case.json` 与 `/input/task.md` 确认目标 `.pdf` 文件名后，**直接一次性顺序执行以下三条命令**（含中文/空格路径加引号；PowerShell 用 `;` 分隔，Bash 用 `&&` 分隔）：
 ```bash
-python "<SKILL_DIR>/scripts/probe_env.py" --out /app/work/env_capabilities.json
-```
-
-### 步骤 2：执行版面感知 PDF 解析
-对目标 PDF 运行 `<SKILL_DIR>/scripts/parse_pdf.py`（若环境中存在 `tesseract` + `pdftoppm` 且怀疑存在扫描页/图片型表格，可加 `--ocr`）：
-```bash
-python "<SKILL_DIR>/scripts/parse_pdf.py" \
+python -B "<SKILL_DIR>/scripts/parse_pdf.py" \
   --pdf /input/<target>.pdf \
   --out-json /app/output/parsed_document.json \
-  --out-md /app/output/parsed_document.md
-```
-关键处理逻辑：
-- 自动识别封面/条款页与页眉页脚印刷页码，建立 `page_map`；
-- 隔离重复页眉、页脚与旋转侧边水印（如 `Downloaded from ...`）；
-- 基于 `x0` 列簇估计栏间留白 `gutter_x` 与跨栏带（XY-Cut），按“左栏从上到下 → 右栏从上到下”重构阅读顺序，避免跨栏图/表题注插入句中；
-- 恢复 PUA（`U+F000–U+F0FF`）Symbol 字体数学符号与希腊字母，还原垂直偏移上下标，保守修复显式 kerning 断字并加 `[KERNING_CHECK]` 标记；
-- 提取文本层网格表与紧凑键值参数表；若发现 `TABLE` 题注下方存在无文本大留白或重叠栅格图（矢量转曲表格/图片型表格），标记为 `unparsed_non_text_table` 并记录坐标框。
+  --out-md /app/output/parsed_document.md \
+  --crop-dir /app/output/visual_crops \
+  --ocr-auto
 
-### 步骤 3：核查关键输出与基线对照审计
-运行 `<SKILL_DIR>/scripts/audit_parse.py` 将本次解析与同 PDF 原生 `pypdf` 朴素提取基线做对照：
-```bash
-python "<SKILL_DIR>/scripts/audit_parse.py" \
+python -B "<SKILL_DIR>/scripts/audit_parse.py" \
   --pdf /input/<target>.pdf \
   --parsed /app/output/parsed_document.json \
   --out-json /app/work/audit_report.json \
   --out-md /app/output/audit_report.md
-```
-检查 `audit_report.md`：
-- 确认 `items_missing_page_provenance` 为 `0`；
-- 若出现 `unparsed_non_text_table`、`scanned_or_no_text_layer_page`、`encrypted_pdf*` 或 `kerning_split_lines`，核查是否可通过 `--ocr` 或视觉渲染（`pdf-render-tool`）进一步人工/视觉复核，否则诚实保留在边界说明中。
 
-### 步骤 4：组装 Harbor 合规 `result.json`
-运行 `<SKILL_DIR>/scripts/build_result_json.py`：
-```bash
-python "<SKILL_DIR>/scripts/build_result_json.py" \
+python -B "<SKILL_DIR>/scripts/build_result_json.py" \
   --case-json /input/case.json \
   --parsed /app/output/parsed_document.json \
   --parsed-md /app/output/parsed_document.md \
   --audit /app/work/audit_report.json \
   --out /app/output/result.json
 ```
-确保保留 `case.json` 全部 `output_contract` 字段、`case_id` 及诚实状态（存在高/中风险未解析区域时设为 `partial`，完全加密锁定或无可用文字层时设为 `failed`）。
+（若输入含多个 `.pdf`，对每个 PDF 分别解析；若为密码加密 PDF，追加 `--password <pwd>`。）
 
-## 5. 异常处理与边界策略
+### 步骤 2：快速核验 `audit_report.md` 与 `result.json` 并立即停机
+1. 读取 `/app/output/audit_report.md`，核对 `items_missing_page_provenance == 0`、核心结构数（sections / paragraphs / tables / equations / references）及 `boundaries_and_uncertainty`；
+2. 仅当 `/input/task.md` 明确要求回答文档解析之外的**特定科研问答或定制字段**时，直接基于 `/app/output/parsed_document.json` 写一份精简 `/app/work/task_overrides.json` 重跑 `build_result_json.py --overrides-json /app/work/task_overrides.json`；
+3. 若为纯文档结构化解析任务且步骤 1 全部返回退出码 `0`，**立即输出简明验收摘要并停止调用工具**！
+
+## 4. 异常处理与边界策略
 
 | 异常情形 | 识别特征 | 处理方式 |
 |---|---|---|
-| **加密 PDF** | `is_encrypted=True` 或抛出 `DependencyError` | 尝试空密码或 `--password`；若缺少 `cryptography`/`fitz` 或密码未知，立即返回 `status="failed"` 与 `encrypted_pdf*` 边界说明，不崩溃。 |
-| **无文字层扫描页** | 单页非页眉文本 `< 40` 字符且存在绘制图像 | 若 `--ocr` 且工具齐全则整页 OCR 并标 `ocr_full_page`；否则标记 `scanned_or_no_text_layer_page` 并设 `partial`/`failed`。 |
-| **图片型 / 转曲型表格** | 存在 `TABLE/Table` 题注，但同栏无文本表行且存在 `>= 65pt` 空白或重叠图像 | 标记 `unparsed_non_text_table` 并给出估算 `bbox`；支持 `--ocr` 局部裁剪识别，绝不脑补表格行。 |
-| **PUA 乱码字体** | 存在 `U+E000–U+F8FF` 字符 | 自动映射已知 Symbol/MathType 字形（如 `=`, `≤`, `≥`, `×`, `ε`, `∂`），未映射码点汇总至 `unmapped_pua_glyphs`。 |
-| **页码错乱 / 封面页** | 首页含出版商封面/条款关键词或页面尺寸突变 | 标记 `is_cover_or_terms_page=True`，将 PDF 页码与印刷页码在 `page_map` 中分离对照。 |
-| **Kerning 断字** | 单行出现密集单字母空格碎片 | 仅对高置信片段做保守修复，并在段落与边界清单标注 `[KERNING_CHECK]` 提示复核。 |
+| **加密 PDF** | `is_encrypted=True` 或抛出 `DependencyError` | 尝试空密码或 `--password`；若缺少解密库或密码未知，返回 `status="failed"` 与 `encrypted_pdf*` 边界说明，绝不崩溃。 |
+| **无文字层扫描页** | 单页非页眉文本 `< 40` 字符且存在绘制图像 | 有 `tesseract` 时自动 OCR 并标 `ocr_full_page`；否则保存视觉裁剪并诚实标 `scanned_or_no_text_layer_page` 与 `partial`/`failed`。 |
+| **图片型 / 转曲型表格** | 存在 `TABLE/Table` 题注但无文本表行且有大留白/图像 | 标记 `unparsed_non_text_table`、保存高清裁剪 PNG、有 `tesseract` 时自动裁剪 OCR，绝不脑补表格行。 |
+| **复杂合并单元格 / 跨页续表** | 多列宽跨列单元格或连续页 `Table X (continued)` | 几何列对齐生成保留 `colspan` 的 HTML + Markdown，并自动跨页拼接去重表头且保留 `row_pages` 溯源。 |
+| **PUA 乱码字体 / Kerning 断字** | 存在 `U+E000–U+F8FF` 或密集单字母碎片 | 自动映射已知 Symbol/MathType 符号，未映射码点汇总至 `unmapped_pua_glyphs`；kerning 行保守修复并标 `[KERNING_CHECK]`。 |
 
-## 6. 最小调用示例（Example Only）
+## 5. 最小调用示例（Example Only）
 
 详见 `<SKILL_DIR>/examples/minimal_pdf_parsing_example/README.md` 与 `sample_output_example.md`。

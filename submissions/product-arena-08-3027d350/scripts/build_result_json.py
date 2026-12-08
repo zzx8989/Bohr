@@ -121,12 +121,23 @@ def main() -> int:
         "audit_report_json": existing_posix(args.audit),
     }
 
+    md_text = md_path.read_text(encoding="utf-8-sig") if md_path and md_path.exists() else ""
     pool = {
         "case_id": case_id,
         "status": honest_status,
         "summary": summary_text,
         "sources": [{"source_file": parsed_doc.get("source_file"), "backend": parsed_doc.get("backend")}],
         "reading_result": reading_result,
+        "metadata": parsed_doc.get("metadata", {}),
+        "page_map": parsed_doc.get("page_map", []),
+        "sections": parsed_doc.get("sections", []),
+        "paragraphs": parsed_doc.get("paragraphs", []),
+        "tables": parsed_doc.get("tables", []),
+        "equations": parsed_doc.get("equations", []),
+        "figures": parsed_doc.get("figures", []),
+        "references": parsed_doc.get("references", []),
+        "visual_crops": parsed_doc.get("visual_crops", []),
+        "markdown": md_text,
         "evidence_and_boundaries": evidence_and_boundaries,
         "uncertainty": {"boundaries_and_uncertainty": boundaries},
         "change_records": [{"stage": "layout_aware_pdf_parse", "repair_stats": parsed_doc.get("repair_stats", {})}],

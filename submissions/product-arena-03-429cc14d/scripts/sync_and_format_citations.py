@@ -600,7 +600,7 @@ def main() -> int:
     parser.add_argument("--draft", required=True, help="Input editable manuscript (.md or .tex).")
     parser.add_argument("--library", required=True, help="Path to clean_library.json from ingest_and_dedup_bib.py.")
     parser.add_argument("--style", choices=["gbt7714-2015", "apa7", "ieee"], default="gbt7714-2015", help="Target reference formatting standard.")
-    parser.add_argument("--mode", choices=["numeric", "author-year"], default="numeric", help="In-text citation scheme.")
+    parser.add_argument("--mode", choices=["numeric", "author-year", "footnote"], default="numeric", help="In-text citation scheme (numeric, author-year, or footnote).")
     parser.add_argument(
         "--marker-style",
         choices=["auto", "bracket", "superscript", "latex"],
@@ -779,7 +779,7 @@ def main() -> int:
     ref_id_to_year_suffix: dict[str, str] = {}
     ordered_bib_ids: list[str] = []
 
-    if args.mode == "numeric":
+    if args.mode in {"numeric", "footnote"}:
         ordered_bib_ids = list(first_seen_ref_ids)
         if args.include_uncited:
             ordered_bib_ids.extend(uncited_ref_ids)
@@ -826,6 +826,15 @@ def main() -> int:
             if not dedup_rids and sp["unknowns"]:
                 # Preserve unresolved phantom marker honestly and flag it unchanged
                 replacement = sp["raw"]
+            elif args.mode == "footnote":
+                nums = sorted(ref_id_to_new_num[r] for r in dedup_rids)
+                if is_latex or marker_style == "latex":
+                    fn_entries = [format_reference_entry(entry_by_id[r], style=args.style, number=None) for r in dedup_rids]
+                    replacement = "\\footnote{" + "; ".join(fn_entries) + "}"
+                else:
+                    replacement = "".join(f"[^{n}]" for n in nums)
+                    if sp["unknowns"]:
+                        replacement += f" [?{','.join(sp['unknowns'])}]"
             elif args.mode == "numeric":
                 if marker_style == "latex" or sp["kind"] == "latex":
                     cmd = sp.get("cmd", "cite")
@@ -902,10 +911,12 @@ def main() -> int:
             ysuf = ref_id_to_year_suffix.get(rid, "")
             num_arg = idx if args.mode == "numeric" else None
             rendered = format_reference_entry(e, style=args.style, number=num_arg, year_suffix=ysuf)
+            if args.mode == "footnote":
+                rendered = f"[^{idx}]: {rendered}"
             formatted_ref_lines.append(rendered)
             bib_entries_ledger.append(
                 {
-                    "new_number": num_arg,
+                    "new_number": idx if args.mode in {"numeric", "footnote"} else None,
                     "ref_id": rid,
                     "citekey": e["citekey"],
                     "year_suffix": ysuf,

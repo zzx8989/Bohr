@@ -960,9 +960,25 @@ def parse_cnki_kv_blocks(text: str, source_file: str) -> list[dict[str, Any]]:
 # 5. CSL-JSON / JSON List Parser
 # ---------------------------------------------------------------------------
 def parse_json_content(text: str, source_file: str) -> list[dict[str, Any]]:
-    data = json.loads(text)
+    try:
+        data = json.loads(text)
+    except Exception:
+        return []
+    bib_keys = {"title", "title_zh", "title_en", "title_alt", "doi", "DOI", "author", "authors", "container-title", "journal", "booktitle"}
     if isinstance(data, dict):
-        items = data.get("entries") or data.get("references") or data.get("items") or [data]
+        if any(isinstance(data.get(k), list) for k in ("entries", "references", "items", "bibliography", "records")):
+            items = (
+                data.get("entries")
+                or data.get("references")
+                or data.get("items")
+                or data.get("bibliography")
+                or data.get("records")
+                or []
+            )
+        elif any(k in data for k in bib_keys) and "output_contract" not in data and "links" not in data:
+            items = [data]
+        else:
+            return []
     elif isinstance(data, list):
         items = data
     else:
@@ -970,7 +986,7 @@ def parse_json_content(text: str, source_file: str) -> list[dict[str, Any]]:
 
     records: list[dict[str, Any]] = []
     for idx, item in enumerate(items, start=1):
-        if not isinstance(item, dict):
+        if not isinstance(item, dict) or not any(k in item for k in bib_keys):
             continue
         title = clean_latex_text(str(item.get("title") or item.get("title_zh") or ""))
         title_alt = clean_latex_text(str(item.get("title_alt") or item.get("title_en") or item.get("original-title") or ""))

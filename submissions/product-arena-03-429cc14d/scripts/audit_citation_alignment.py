@@ -23,6 +23,8 @@ from typing import Any
 
 CIT_MARKER_RE = re.compile(
     r"\\cite[a-zA-Z]*\*?(?:\[[^\]]*\])*\{[^}]+\}|"
+    r"\\footnote\{[^}]+\}|"
+    r"\[\^[1-9]\d*\]|"
     r"(?:\^|<sup>)?\[[1-9]\d*(?:\s*[,–\-]\s*[1-9]\d*)*\](?:\^|</sup>)?|"
     r"\([A-Z][A-Za-z'`\-]+(?:\s+et\s+al\.)?,\s*(?:19|20)\d{2}[a-z]?(?:\s*;[^)]+)?\)"
 )
@@ -121,8 +123,8 @@ def audit_citations(
             f"In-text citation '{ut.get('token')}' ({ut.get('raw')}) does not resolve to any entry in clean_library.json.",
         )
 
-    # Sequential numbering 1..N check in numeric mode
-    if mapping and mapping.get("mode") == "numeric":
+    # Sequential numbering 1..N check in numeric/footnote mode + bibliography parity check
+    if mapping and mapping.get("mode") in {"numeric", "footnote"}:
         seen_order: list[int] = []
         for occ in mapping.get("occurrences") or []:
             for rid in occ.get("resolved_ref_ids") or []:
@@ -137,6 +139,40 @@ def audit_citations(
                 "NON_SEQUENTIAL_FIRST_APPEARANCE",
                 "renumber_mapping",
                 f"First-appearance numbers {seen_order} deviate from sequential {expected}.",
+            )
+        expected_bib_cnt = int((mapping.get("summary") or {}).get("final_bibliography_count") or 0)
+        # Verify rendered bibliography entries inside updated draft match expected count
+        ref_sec_idx = None
+        for idx_l, ln in enumerate(lines):
+            st = ln.strip()
+            if st.startswith(("## 参考文献", "## References", "\\begin{thebibliography}")):
+                ref_sec_idx = idx_l + 1
+                break
+        if ref_sec_idx is not None and expected_bib_cnt > 0:
+            rendered_entries = [
+                ln.strip()
+                for ln in lines[ref_sec_idx:]
+                if ln.strip() and not ln.strip().startswith(("\\end{thebibliography}", "#"))
+            ]
+            if len(rendered_entries) != expected_bib_cnt:
+                add_finding(
+                    "error",
+                    "synchronization",
+                    "BIBLIOGRAPHY_PARITY_MISMATCH",
+                    "references_section",
+                    f"Rendered bibliography contains {len(rendered_entries)} entry line(s) vs expected {expected_bib_cnt} from renumber_mapping.",
+                )
+
+    # Suspicious / placeholder DOI guard
+    for e in entries:
+        doi = str(e.get("doi") or "").strip()
+        if doi and (not re.match(r"^10\.\d{4,9}/\S+$", doi) or re.match(r"^10\.(?:0000|1234)/(?:fake|test|example|placeholder)", doi, re.IGNORECASE)):
+            add_finding(
+                "warning",
+                "metadata_verification",
+                "SUSPICIOUS_OR_PLACEHOLDER_DOI",
+                e.get("ref_id", "REF-?"),
+                f"Entry '{e.get('citekey')}' carries suspicious/malformed DOI '{doi}'; verify against original publisher record.",
             )
 
     # Metadata & suspicious DOI checks from clean_library

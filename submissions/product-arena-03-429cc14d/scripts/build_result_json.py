@@ -132,12 +132,19 @@ def main() -> int:
         {"stage": "citation_alignment_audit", "status": audit_status, **audit_data.get("metrics", {})},
     ]
 
+    refs_text = Path(args.refs).read_text(encoding="utf-8-sig") if args.refs and Path(args.refs).exists() else ""
     pool = {
         "case_id": case_id,
         "status": honest_status,
         "summary": summary_text,
         "sources": lib_sum.get("source_files", []),
         "target_artifact": target_artifact,
+        "updated_manuscript": draft_text,
+        "manuscript": draft_text,
+        "formatted_references": refs_text,
+        "references": map_data.get("bibliography_ledger", []),
+        "bibliography": lib_data.get("entries", []),
+        "citations": map_data.get("occurrences", []),
         "fact_source_mapping": fact_source_mapping,
         "version_and_boundaries": version_and_boundaries,
         "uncertainty": {
