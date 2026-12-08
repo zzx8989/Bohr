@@ -20,6 +20,10 @@ Outputs `paper_skeleton.json` (and optional `--out-md` summary) containing:
 
 from __future__ import annotations
 
+import sys
+
+sys.dont_write_bytecode = True
+
 import argparse
 import importlib.util
 import json
@@ -28,7 +32,6 @@ import re
 import shutil
 import statistics
 import subprocess
-import sys
 import xml.etree.ElementTree as ET
 from collections import Counter
 from dataclasses import dataclass, field
@@ -556,6 +559,44 @@ def _extract_page_spans_pypdf(
         page.extract_text(visitor_text=visitor)
     except Exception as exc:
         return [], [], f"{type(exc).__name__}: {exc}"
+
+    # Repair pypdf 6.x upward tm[5] coordinate-reset collisions within the same column
+    if len(spans) >= 20:
+        est_gut = _estimate_page_gutter(spans, page_width) or (page_width * 0.5)
+        col_max_y: dict[int, float] = {}
+        col_y_counts: dict[int, list[float]] = {0: [], 1: []}
+        col_shift: dict[int, float] = {0: 0.0, 1: 0.0}
+        prev_col: int | None = None
+        prev_raw_y: dict[int, float] = {}
+
+        for sp in spans:
+            if sp.is_rotated:
+                continue
+            col = 0 if sp.x0 < est_gut else 1
+            raw_y = sp.y0
+            if col != prev_col:
+                col_shift[col] = 0.0
+            elif (
+                col in prev_raw_y
+                and raw_y < prev_raw_y[col] - max(22.0, sp.font_size * 2.2)
+                and col in col_max_y
+                and (col_max_y[col] - raw_y) >= max(24.0, sp.font_size * 2.4)
+            ):
+                line_occupied = (
+                    sum(1 for oy in col_y_counts[col] if abs(raw_y - oy) <= max(4.0, sp.font_size * 0.45)) >= 2
+                )
+                if line_occupied:
+                    line_step = max(sp.font_size * 1.32, 11.5)
+                    col_shift[col] = (col_max_y[col] + line_step) - raw_y
+
+            shift = col_shift[col]
+            if shift > 0.0:
+                sp.y0 += shift
+                sp.y1 += shift
+            col_max_y[col] = max(col_max_y.get(col, sp.y0), sp.y0)
+            col_y_counts[col].append(sp.y0)
+            prev_raw_y[col] = raw_y
+            prev_col = col
 
     img_boxes = _extract_drawn_image_boxes_pypdf(page, page_height)
     return spans, img_boxes, None
@@ -2361,15 +2402,32 @@ def parse_json_input(path: Path) -> dict[str, Any]:
 # Unified Skeleton Assembly (`paper_skeleton.json`)
 # ---------------------------------------------------------------------------
 
+def _extract_metadata_hints(input_path: Path, raw_paragraphs: list[dict[str, Any]], doc_title: str) -> dict[str, Any]:
+    """Heuristically extract DOI and publication year hints from front-matter text/filename without fabrication."""
+    head_text = " ".join(p.get("text", "") for p in raw_paragraphs[:8]) + " " + doc_title
+    doi_m = re.search(r"\b(10\.\d{4,9}/[^\s,;\"'<>)\]]+)", head_text)
+    doi = doi_m.group(1).rstrip(".") if doi_m else None
+    year = None
+    yr_m = re.search(r"(?:©|copyright|published|received|accepted|vol\.[^.]{0,30})\D*((?:19|20)\d{2})\b", head_text, re.IGNORECASE)
+    if yr_m:
+        year = int(yr_m.group(1))
+    else:
+        fn_yr = re.search(r"((?:19|20)\d{2})", input_path.stem)
+        if fn_yr:
+            year = int(fn_yr.group(1))
+    return {"doi": doi, "year": year}
+
+
 def build_paper_skeleton(input_path: Path, password: str = "") -> dict[str, Any]:
     suffix = input_path.suffix.lower()
+    lower_name = input_path.name.lower()
     if suffix == ".pdf":
         raw = parse_pdf_to_raw_elements(input_path, password=password)
         fmt = "pdf"
     elif suffix in {".md", ".markdown"}:
         raw = parse_markdown_or_text(input_path, is_markdown=True)
         fmt = "markdown"
-    elif suffix in {".xml", ".nxml"}:
+    elif suffix in {".xml", ".nxml"} or lower_name.endswith(".xml.txt") or lower_name.endswith(".nxml.txt"):
         raw = parse_jats_xml(input_path)
         fmt = "jats_xml"
     elif suffix == ".tex":
@@ -2379,8 +2437,13 @@ def build_paper_skeleton(input_path: Path, password: str = "") -> dict[str, Any]
         raw = parse_json_input(input_path)
         fmt = "json"
     else:
-        raw = parse_markdown_or_text(input_path, is_markdown=False)
-        fmt = "plaintext"
+        head_probe = input_path.read_text(encoding="utf-8-sig", errors="ignore")[:300].lstrip()
+        if head_probe.startswith(("<?xml", "<article", "<pmc-articleset")):
+            raw = parse_jats_xml(input_path)
+            fmt = "jats_xml"
+        else:
+            raw = parse_markdown_or_text(input_path, is_markdown=False)
+            fmt = "plaintext"
 
     raw_sections = raw["raw_sections"]
     raw_paragraphs = raw["raw_paragraphs"]
@@ -2408,8 +2471,8 @@ def build_paper_skeleton(input_path: Path, password: str = "") -> dict[str, Any]
             rsec["title"], default_level=int(rsec.get("level_hint", 1))
         )
         is_non_core = is_fm or bool(NON_CORE_SECTION_RE.match(rsec["title"].strip()))
-        # Keep onlysections that either have body text or are real structural headings (not empty References)
-        is_core = (not is_non_core) and (len(r_paras) > 0 or not NON_CORE_SECTION_RE.match(rsec["title"].strip()))
+        # Core sections must contain body paragraphs (container headings with 0 direct paragraphs are structural parents)
+        is_core = (not is_non_core) and (len(r_paras) > 0)
         if is_core:
             core_order += 1
 
@@ -2528,14 +2591,17 @@ def build_paper_skeleton(input_path: Path, password: str = "") -> dict[str, Any]
         },
     }
 
+    metadata_hints = _extract_metadata_hints(input_path, raw_paragraphs, raw["title"])
+
     return {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "source_file": input_path.name,
         "source_path": input_path.as_posix(),
         "input_format": fmt,
         "backend": raw["backend"],
         "status": raw["status"],
         "document_title": raw["title"],
+        "metadata_hints": metadata_hints,
         "page_count": raw["page_count"],
         "page_map": raw["page_map"],
         "stats": {
@@ -2560,12 +2626,14 @@ def build_paper_skeleton(input_path: Path, password: str = "") -> dict[str, Any]
 
 def render_skeleton_markdown(skeleton: dict[str, Any]) -> str:
     """Render a compact human/Agent-readable outline of sections, anchors, tables, and boundary cues."""
+    hints = skeleton.get("metadata_hints") or {}
     lines: list[str] = [
         f"# Paper Structure Skeleton: {skeleton.get('document_title', '')}",
         "",
         f"- **Source**: `{skeleton.get('source_file')}` (`{skeleton.get('input_format')}` via `{skeleton.get('backend')}`)",
+        f"- **Metadata Hints**: `year={hints.get('year')}` | `doi={hints.get('doi')}`",
         f"- **Extraction Status**: `{skeleton.get('status')}`",
-        f"- **Core Sections**: `{skeleton['stats']['core_sections']}` / `{skeleton['stats']['total_sections']}` | "
+        f"- **Core Sections (with body paragraphs)**: `{skeleton['stats']['core_sections']}` / `{skeleton['stats']['total_sections']}` | "
         f"**Paragraphs**: `{skeleton['stats']['total_paragraphs']}` | "
         f"**Figures**: `{skeleton['stats']['total_figures']}` | **Tables**: `{skeleton['stats']['total_tables']}`",
         "",

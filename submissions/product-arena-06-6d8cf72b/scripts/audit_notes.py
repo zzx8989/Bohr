@@ -16,20 +16,34 @@ Enforces Reading 10's four pillars:
 
 from __future__ import annotations
 
+import sys
+
+sys.dont_write_bytecode = True
+
 import argparse
 import json
 import re
-import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
 NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_])[-+]?\d+(?:,\d{3})*(?:\.\d+)?(?![0-9.])")
+STRUCTURAL_POINTER_RE = re.compile(
+    r"(?:"
+    r"\b(?:Section|Sections|Sec\.?|Fig\.?|Figures?|Table|Tables|Tab\.?|Eq\.?|Eqs\.?|Equation|Equations|Appendix|Ref\.?|Refs\.?|p\.|pp\.|pdf\s+p\.)\s*\(?[S]?\d+(?:[.\-]\d+)*[a-zA-Z]?\)?|"
+    r"\b(?:P|SEC|FIG|TAB|KU)-\d+\b|"
+    r"\bL\d+(?:-L\d+)?\b|"
+    r"(?:第\s*\d+(?:\.\d+)*\s*[章节]|(?:图|表|公式|式)\s*\(?\d+(?:[.\-]\d+)*[a-zA-Z]?\)?)"
+    r")",
+    re.IGNORECASE,
+)
+ALLOWED_VERIFICATION_STATUSES = {"machine_verified", "needs_manual_check", "not_reported"}
 
 
-def extract_numbers(text: str) -> set[str]:
+def extract_numbers(text: str, strip_structural: bool = False) -> set[str]:
+    target = STRUCTURAL_POINTER_RE.sub(" ", text or "") if strip_structural else (text or "")
     out: set[str] = set()
-    for raw in NUMBER_RE.findall(text or ""):
+    for raw in NUMBER_RE.findall(target):
         cleaned = raw.replace(",", "").lstrip("+")
         try:
             val = float(cleaned)
@@ -64,7 +78,7 @@ def build_anchor_lookup(skeleton: dict[str, Any]) -> tuple[dict[str, set[str]], 
         sid = s.get("section_id")
         if sid:
             alias_to_canon[sid] = sid
-            sec_nums: set[str] = set()
+            sec_nums: set[str] = extract_numbers(s.get("title") or "")
             for pid in s.get("paragraph_ids") or []:
                 sec_nums |= anchor_nums.get(pid, set())
             anchor_nums[sid] = sec_nums
@@ -229,7 +243,7 @@ def audit_notes(notes: dict[str, Any], skeleton: dict[str, Any]) -> dict[str, An
             ver_status = str(entry.get("verification_status") or "machine_verified")
             if ver_status not in {"not_reported", "unreported_in_source"}:
                 combined_claim = " ".join(str(entry.get(tf) or "") for tf in text_fields)
-                claim_nums = extract_numbers(combined_claim)
+                claim_nums = extract_numbers(combined_claim, strip_structural=True)
                 if claim_nums:
                     bound_nums: set[str] = set()
                     for rid in resolved:
@@ -248,6 +262,10 @@ def audit_notes(notes: dict[str, Any], skeleton: dict[str, Any]) -> dict[str, An
 
     total_grounded_checks = 0
     passed_grounded_checks = 0
+    ver_breakdown: Counter[str] = Counter()
+    findings_total = 0
+    findings_with_precond = 0
+    has_paper_preconds = bool(card.get("validity_preconditions"))
 
     for idx, ss in enumerate(sec_summaries, start=1):
         sid = ss.get("section_id") or f"SEC-{idx}"
@@ -257,15 +275,47 @@ def audit_notes(notes: dict[str, Any], skeleton: dict[str, Any]) -> dict[str, An
 
     for field in ("research_question", "data_or_specimens", "method_and_setup", "validity_preconditions", "key_quantitative_findings", "concrete_limitations"):
         val = card.get(field)
-        if isinstance(val, dict):
-            p, e = check_anchored_entry(val, f"paper_card.{field}", ("statement", "value", "summary", "precondition", "limitation"), check_numbers=(field == "key_quantitative_findings"))
+        items_list = [val] if isinstance(val, dict) else (val if isinstance(val, list) else [])
+        for idx, item in enumerate(items_list, start=1):
+            owner_tag = f"paper_card.{field}" if isinstance(val, dict) else f"paper_card.{field}[{idx}]"
+            p, e = check_anchored_entry(
+                item,
+                owner_tag,
+                ("statement", "value", "summary", "precondition", "limitation", "metric"),
+                check_numbers=(field == "key_quantitative_findings"),
+            )
             total_grounded_checks += p + e
             passed_grounded_checks += p
-        elif isinstance(val, list):
-            for idx, item in enumerate(val, start=1):
-                p, e = check_anchored_entry(item, f"paper_card.{field}[{idx}]", ("statement", "value", "summary", "precondition", "limitation", "metric"), check_numbers=(field == "key_quantitative_findings"))
-                total_grounded_checks += p + e
-                passed_grounded_checks += p
+            if isinstance(item, dict):
+                vs = str(item.get("verification_status") or "").strip()
+                if vs in ALLOWED_VERIFICATION_STATUSES:
+                    ver_breakdown[vs] += 1
+                else:
+                    ver_breakdown["unclassified"] += 1
+                    add_finding(
+                        "warning",
+                        "paper_card",
+                        "UNCLASSIFIED_VERIFICATION_STATUS",
+                        owner_tag,
+                        f"{owner_tag} has verification_status='{vs}'; expected one of {sorted(ALLOWED_VERIFICATION_STATUSES)}.",
+                    )
+                if field == "key_quantitative_findings":
+                    findings_total += 1
+                    if item.get("preconditions") or item.get("conditions") or has_paper_preconds:
+                        findings_with_precond += 1
+                    else:
+                        add_finding(
+                            "warning",
+                            "paper_card",
+                            "MISSING_PRECONDITION_BINDING",
+                            owner_tag,
+                            f"{owner_tag} has no bound validity preconditions.",
+                        )
+
+    for u in card.get("unreported_items") or []:
+        if isinstance(u, dict):
+            us = str(u.get("status") or "not_reported").strip()
+            ver_breakdown[us if us in ALLOWED_VERIFICATION_STATUSES else "not_reported"] += 1
 
     # --- 4. 用得上: Searchable Knowledge Units & Dedup/Contradiction Check ---
     kus = notes.get("knowledge_units") or []
@@ -295,10 +345,17 @@ def audit_notes(notes: dict[str, Any], skeleton: dict[str, Any]) -> dict[str, An
         total_grounded_checks += p + e
         passed_grounded_checks += p
 
-    # Duplicate / synonymous canonical term check
+    # Duplicate / synonymous canonical term & intra-paper numeric conflict check
+    alias_owners: dict[str, list[str]] = defaultdict(list)
+    for ku in kus:
+        uid = str(ku.get("unit_id") or "")
+        for al in ku.get("aliases") or []:
+            akey = norm_key(str(al))
+            if akey and len(akey) >= 3:
+                alias_owners[akey].append(uid)
+
     for tkey, grp in term_entries.items():
         if len(grp) > 1:
-            # Check if claims are identical/near-duplicate or contradictory
             claims = [norm_key(str(g.get("definition_or_claim") or "")) for g in grp]
             if len(set(claims)) < len(claims):
                 add_finding(
@@ -308,15 +365,32 @@ def audit_notes(notes: dict[str, Any], skeleton: dict[str, Any]) -> dict[str, An
                     tkey,
                     f"Canonical term '{grp[0].get('canonical_term')}' appears {len(grp)} times with duplicate claims; merge or differentiate by condition.",
                 )
+            else:
+                cond_groups: dict[str, list[set[str]]] = defaultdict(list)
+                for g in grp:
+                    ck = norm_key(str(g.get("conditions") or ""))
+                    cnums = extract_numbers(str(g.get("definition_or_claim") or ""), strip_structural=True)
+                    if cnums:
+                        cond_groups[ck].append(cnums)
+                for ck, num_sets in cond_groups.items():
+                    if len(num_sets) > 1 and any(ns != num_sets[0] for ns in num_sets[1:]):
+                        add_finding(
+                            "warning",
+                            "knowledge_units",
+                            "POTENTIAL_INTRA_PAPER_NUMERIC_CONFLICT",
+                            tkey,
+                            f"Canonical term '{grp[0].get('canonical_term')}' reports differing numbers under matching conditions; verify regime boundary.",
+                        )
 
     err_cnt = sum(1 for f in findings if f["severity"] == "error")
     warn_cnt = sum(1 for f in findings if f["severity"] == "warning")
     anchor_rate = round(passed_grounded_checks / total_grounded_checks, 4) if total_grounded_checks else 0.0
     sec_cov_rate = round(len(covered_sec_ids & {s["section_id"] for s in core_secs}) / len(core_secs), 4) if core_secs else 1.0
+    precond_rate = round(findings_with_precond / findings_total, 4) if findings_total else 1.0
 
     status = "pass" if err_cnt == 0 else "needs_revision"
     return {
-        "schema_version": "literature-notes-audit/v1",
+        "schema_version": "literature-notes-audit/v2",
         "source_file": skeleton.get("source_file"),
         "status": status,
         "error_count": err_cnt,
@@ -326,8 +400,10 @@ def audit_notes(notes: dict[str, Any], skeleton: dict[str, Any]) -> dict[str, An
             "anchor_and_numeric_grounding_rate": anchor_rate,
             "grounded_checks_passed": passed_grounded_checks,
             "grounded_checks_total": total_grounded_checks,
+            "precondition_binding_rate": precond_rate,
             "knowledge_unit_count": len(kus),
             "unreported_item_count": len(card.get("unreported_items") or []),
+            "verification_status_breakdown": dict(ver_breakdown),
         },
         "pillar_errors": pillar_errors,
         "findings": findings,
@@ -348,8 +424,8 @@ def render_audit_md(audit: dict[str, Any]) -> str:
         "|---|---|---|",
         f"| **对得上（章节对齐）** | 核心章节原序覆盖率 | `{m['core_section_coverage_rate'] * 100:.1f}%` |",
         f"| **找得回（锚点与数值）** | 锚点及数值核验通过率 | `{m['anchor_and_numeric_grounding_rate'] * 100:.1f}%`（`{m['grounded_checks_passed']}/{m['grounded_checks_total']}`） |",
+        f"| **留得住（前提与边界）** | 结论前提绑定率 / 核验状态分布 / 未报告项 | `{m.get('precondition_binding_rate', 1.0) * 100:.1f}%` / `{m.get('verification_status_breakdown', {})}` / `{m['unreported_item_count']}` 项 |",
         f"| **用得上（可检索单元）** | 知识点条目数 | `{m['knowledge_unit_count']}` |",
-        f"| **留得住（未报告边界）** | 显式未报告/待确认项 | `{m['unreported_item_count']}` |",
         "",
         "## 2. 核验发现明细",
         "",

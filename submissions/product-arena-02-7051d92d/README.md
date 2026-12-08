@@ -6,13 +6,14 @@
 
 ```text
 .
-├── SKILL.md                                     # Skill 核心指令、触发边界与四步闭环流程
-├── SUBMISSION.md                                # 参赛提交说明（好任务 / 好作品 / 好效果）
+├── SKILL.md                                     # Skill 核心指令、触发边界与极速三步稀疏补丁闭环
+├── SUBMISSION.md                                # 参赛提交说明（好任务 / 好作品 / 好效果与 dsh 对照）
 ├── README.md                                    # 使用说明与本地自检指南
 ├── scripts/
-│   ├── pre_scan_manuscript.py                   # 无损切句、保护锚点冻结、情态分级与语域诊断
-│   ├── audit_polish_fidelity.py                 # 事实守恒、防断言升级、术语与理由完备审计
-│   ├── render_polished_outputs.py               # 无损重构润色成稿与逐句对照/确认清单
+│   ├── pre_scan_manuscript.py                   # 无损切句、保护锚点冻结、情态分级、语域诊断与精简摘要视图
+│   ├── apply_polish_pack.py                     # 稀疏 edit_pack 编译、词级编辑率计算与一键闭环流水线
+│   ├── audit_polish_fidelity.py                 # 事实守恒/防编造、防断言升级、最小编辑率门控与改后全篇术语回扫
+│   ├── render_polished_outputs.py               # 无损重构润色成稿、词级差异对照表与改后术语核查表
 │   └── build_result_json.py                     # 组装 Harbor 合规的 /app/output/result.json
 ├── references/
 │   ├── register_and_hedging_guide.md            # 五种语域与认识论限定三级守恒指南

@@ -4,101 +4,120 @@ description: >-
   Minimal-edit, fidelity-preserving academic language polisher for Markdown,
   LaTeX, and plain-text manuscripts across five registers (journal_paper,
   grant_proposal, thesis, rebuttal, abstract). Freezes numeric+unit, formula,
-  citation, and cross-reference anchors, prevents epistemic claim inflation or
-  qualifier drops, enforces glossary/acronym consistency, renders lossless
-  polished drafts with sentence-level edit rationales, and builds Harbor result.json.
+  citation, and cross-reference anchors, compiles compact sparse edit packs
+  into lossless manuscripts, enforces edit-ratio gates, anti-fabrication checks,
+  epistemic hedging conservation, and post-polish terminology/acronym rescan,
+  and builds Harbor result.json in a fast 3-step closed loop.
 ---
 
 # 学术语言润色与保真审计 Skill（`academic-language-polisher`）
 
-本 Skill 用于对中英文学术稿件（纯文本、Markdown、LaTeX `.tex`）执行**改得对、说得像、没改坏、讲得清**的最小编辑润色：先冻结事实锚点与认识论限定基准，再逐句修订语法、中式直译腔、术语漂移与语域违例，最后用脚本确定性拦截任何断言升级（Claim Inflation）、限定词丢失或数字/引用损坏。
+本 Skill 用于对中英文学术稿件（纯文本、Markdown、LaTeX `.tex`）执行**改得对、说得像、没改坏、讲得清**的最小编辑润色：先冻结事实锚点与认识论限定基准，再以**稀疏句级补丁（`edit_pack.json`）**仅修改真正存在问题的句子，最后由脚本确定性执行**事实守恒 + 防编造新增 + 限定强度守恒 + 最小编辑率门控 + 改后全篇术语与缩写回扫**，并无损渲染原位格式成稿、词级差异对照表与 Harbor `result.json`。
 
-## 1. 适用范围与触发边界
+## 1. 适用范围、Task-First 优先级与触发边界
 
 - **应触发**：用户明确要求对摘要、论文正文、基金申请书、学位论文或审稿回复执行学术语言润色、去中式英语、统一术语缩写或检查学术语气。
 - **不应触发**：用户仅作科研内容问答、文献信息抽取或事实核对时，**不得擅自改写原稿**。
+- **Task-First 优先级**：若 `/input/case.json` 或 `/input/task.md` 明确指定了目标语域、术语表、必须交付的特定文件名/路径或 `output_contract` 字段，一律优先满足题面要求（可通过 `--out-manuscript` 指定目标稿件路径）。
 
-## 2. 输入与输出规范
+## 2. 依赖与执行纪律（严禁空转）
 
-### 输入
-- **Harbor 环境**：`/input/case.json`、`task.md` 及 `/input/` 下的稿件（`.md`/`.tex`/`.txt`）及可选术语表。
-- **本地模式**：用户指定的学术草稿文件与目标语域。
+- **Python 环境**：Python 3.9+（**全部脚本仅使用 Python 标准库**，零第三方依赖）。
+- **路径与防空转铁律**：
+  1. 设 `<SKILL_DIR>` 为本 `SKILL.md` 所在的真实目录（可能位于 `/skills/weekly-skill`、`/app/submission` 或 `.dsh/skills/academic-language-polisher`）。
+  2. **禁止通读 `.py` 源码实现**——本文件已内联全部命令行、稀疏 `edit_pack.json` 结构与合法枚举值，直接运行脚本即可节省 60%+ 轮次与 Token。
+  3. **通过即停机**：当步骤 3 返回 `exit_code == 0`、`error_count == 0` 且 `/app/output/result.json` 已落盘后，**立即结束执行并输出简明中文/英文交付总结**，严禁再写临时复核脚本或重复重读已生成产物。
 
-### 输出（Harbor 环境写入 `/app/output/`；本地模式写入指定输出目录）
-1. **完整润色成稿**：`polished_manuscript.md`（或 `.tex`，严格保持原有代码块、公式块与 LaTeX 结构）。
-2. **逐句对照与术语核查**：`sentence_edit_ledger.md`（原文—改文—修改类型—修改理由—需作者确认）、`terminology_sheet.md`、`author_confirmation_list.md`。
-3. **保真度审计与结构化结果**：`polish_audit.json`、`polish_audit.md` 与 Harbor 合规 `result.json`。
+## 3. 标准执行流程（Fast 3-Step Sparse Pack Workflow）
 
-## 3. 依赖与路径约定
+> **预算保护策略（64 请求 / 900 秒限制）**：无需手写完整的 `polish_ledger.json`！只需编写极简稀疏补丁 `/app/work/edit_pack.json`（只列入**需要修改或需作者确认**的句子，未列入的句子由 `apply_polish_pack.py` 自动保持字节级 `unchanged`）。若稿件超长（`> 80` 句），可按章节分批追加进 `edit_pack.json` 并尽早执行步骤 3 落盘全部产物。
 
-- **Python 环境**：Python 3.9+（**全部脚本仅使用 Python 标准库**，零第三方 `pip` 依赖）。
-- **路径规则**：设 `<SKILL_DIR>` 为当前读取到本 `SKILL.md` 所在的真实目录（可能位于 `/skills/weekly-skill`、`/app/submission` 或 `.dsh/skills/academic-language-polisher`），**无需先通读 `.py` 源码实现**——直接按以下 4 步命令行执行并确保 `/app/output/result.json` 保留 `/input/case.json` 全部 `output_contract` 字段与 `case_id`。
-
-## 4. 标准执行流程（4-Step Fast Closed-Loop Workflow）
-
-> **预算保护策略（64 请求 / 900 秒限制）**：对于长稿件（`> 25` 句），建议在步骤 2 通过简短 Python 批处理脚本按句号/ID 填充 `/app/work/polish_ledger.json`（无需修改的句子自动保持 `action: "unchanged"`），并分批尽早运行步骤 3–4 早存 `/app/output/` 全部产物与 `result.json`。
-
-### 步骤 1：预扫描冻结锚点与语域诊断
-读取 `/input/case.json` 与 `task.md` 后直接运行：
+### 步骤 1：预扫描冻结锚点并生成精简审校视图
+读取 `/input/case.json` 与 `/input/task.md`（若 `/input/` 下存在术语表如 `glossary.json` 一并记下路径），直接运行：
 ```bash
 python -B "<SKILL_DIR>/scripts/pre_scan_manuscript.py" \
   --input /input/<manuscript> \
   --register auto \
   --out /app/work/manuscript_profile.json \
-  --skeleton-ledger /app/work/polish_ledger.json
+  --out-md /app/work/pre_scan_summary.md
 ```
-（若题面指定了语域，将 `--register` 设为 `journal_paper`/`grant_proposal`/`thesis`/`rebuttal`/`abstract`）。
+（若题面明确指定了目标语域，将 `--register` 设为 `journal_paper` / `grant_proposal` / `thesis` / `rebuttal` / `abstract`。）
 
-### 步骤 2：最小编辑原则逐句修订（写入 `polish_ledger.json`）
-在 `/app/work/polish_ledger.json` 中逐句填写修改：
-- **最小编辑**：语法与表达已规范的句子保持 `action: "unchanged"`，不做无意义的整段重写；
-- **硬事实零损毁**：完整保留 `numbers_and_units`、`$...$`/`\begin{equation}` 公式、`[1]`/`\cite{...}` 引用与 `Fig.`/`\ref{...}` 图表指向；
-- **限定强度守恒**：严禁删去 `may/might/suggest/可能/初步表明` 或条件从句，严禁升级为 `prove/guarantee/彻底消除`；
-- **讲得清**：每条改句必须标注规范 `edit_types`（`grammar_syntax`、`terminology_consistency`、`academic_register`、`minimal_edit_clarity`、`chinglish_idiomaticity`、`punctuation_formatting`）与具体 `rationale`。
+读取 `/app/work/pre_scan_summary.md`（包含全部 `P01-S01` 句号、冻结的 `FROZEN[...]` 数值/公式/引用/图表锚点、`HEDGES[...]` 情态基线、`ISSUES[...]` 预检问题及全篇缩写/拼写漂移簇）。
 
-### 步骤 3：保真度与限定守恒审计
-运行 `<SKILL_DIR>/scripts/audit_polish_fidelity.py`：
+### 步骤 2：编写稀疏句级补丁 `/app/work/edit_pack.json`
+**只为需要修改或需作者确认的句子**写入 `/app/work/edit_pack.json`（格式已完整内联如下，禁止复写无需改动的原句）：
+```json
+{
+  "target_register": "journal_paper",
+  "global_notes": "Minimal-edit polishing preserving all numbers, formulas, citations, and hedging strength.",
+  "locked_terms": [
+    {
+      "source": "electroadhesion",
+      "abbr": "EA",
+      "locked_term": "electroadhesion",
+      "forbidden_variants": ["electro-adhesion"]
+    }
+  ],
+  "edits": [
+    {
+      "sentence_id": "P01-S01",
+      "polished": "In recent years, electroadhesion (EA) technology has attracted considerable attention in wall-climbing robotics \\cite{guo2020}.",
+      "edit_types": ["grammar_syntax", "terminology_consistency", "academic_register"],
+      "rationale": "Fix subject-verb agreement ('have'->'has'), standardize 'electro-adhesion' to 'electroadhesion', introduce acronym 'EA' at first use, and replace promotional 'huge' with academic 'considerable'.",
+      "requires_author_confirmation": false,
+      "author_confirmation_note": ""
+    }
+  ]
+}
+```
+
+- **合法 `edit_types` 枚举（仅限此 6 项）**：
+  - `grammar_syntax`（主谓一致、时态语态、冠词介词、单复数与句法错误）
+  - `terminology_consistency`（锁定术语统一、拼写/连字符漂移修复、缩写首次定义规范）
+  - `academic_register`（消除口语化/宣传化/绝对化表述、贴合五语域语气与人称）
+  - `minimal_edit_clarity`（最小编辑前提下消除歧义与冗余、优化学术清晰度）
+  - `chinglish_idiomaticity`（消除中式直译腔、重排主语与信息重心）
+  - `punctuation_formatting`（标点、全半角、异常 `\u00a0` 空格与格式细节修正）
+- **最小编辑与保真红线**：
+  1. **硬事实零损毁、零编造**：原句中 `numbers_and_units`、`$...$` 公式、`[1]`/`\cite{...}` 引用与 `Fig.`/`\ref{...}` 图表指向必须 100% 守恒，且严禁新增原句中不存在的新数值或新引用。
+  2. **限定强度守恒**：严禁删去 `may/might/could/suggest/preliminary/可能/初步表明` 等弱限定词，严禁将条件/相关结论升级为 `prove/guarantee/彻底消除`，严禁删改否定词。
+  3. **最小编辑率约束**：能局部微调绝不整句重写（脚本自动计算词级 `edit_ratio` 与 `inline_diff`，非中式英语重构且编辑率 `> 68%` 会触发 `EXCESSIVE_REWRITE_RISK` 提示）。
+  4. **遇事实模糊或逻辑矛盾**：不擅自替作者猜改，设 `"requires_author_confirmation": true` 并填写 `author_confirmation_note`。
+
+### 步骤 3：一键编译、严格审计、无损渲染与组装 Harbor `result.json`
+执行单条原子命令（自动调用内部审计引擎、渲染器及 `build_result_json.py`，保留 `/input/case.json` 全部 `output_contract` 字段与 `case_id`）：
 ```bash
-python -B "<SKILL_DIR>/scripts/audit_polish_fidelity.py" \
+python -B "<SKILL_DIR>/scripts/apply_polish_pack.py" \
   --profile /app/work/manuscript_profile.json \
-  --ledger /app/work/polish_ledger.json \
-  --out-json /app/work/polish_audit.json \
-  --out-md /app/output/polish_audit.md \
+  --pack /app/work/edit_pack.json \
+  --out-ledger /app/work/polish_ledger.json \
+  --finalize-dir /app/output \
+  --case-json /input/case.json \
   --strict
 ```
-若存在 `CLAIM_INFLATION`、`QUALIFIER_DROPPED`、`NEGATION_DROPPED`、`DROPPED_OR_ALTERED_*` 或 `TERMINOLOGY_DRIFT`，立即依据 `polish_audit.md` 修正并重跑直至通过。
+（若输入含外部术语表，加 `--glossary /input/<glossary.json>`；若 `task.md` 要求特定稿件输出路径，加 `--out-manuscript /app/output/<custom_name>`。）
 
-### 步骤 4：无损重构稿件并组装 `result.json`
-```bash
-python -B "<SKILL_DIR>/scripts/render_polished_outputs.py" \
-  --profile /app/work/manuscript_profile.json \
-  --ledger /app/work/polish_ledger.json \
-  --audit /app/work/polish_audit.json \
-  --out-manuscript /app/output/polished_manuscript.md \
-  --out-ledger-md /app/output/sentence_edit_ledger.md \
-  --out-term-md /app/output/terminology_sheet.md \
-  --out-confirm-md /app/output/author_confirmation_list.md
+- 若 stdout 返回 `"error_count": 0` 且退出码为 `0`：**立即停机**，向用户汇报产出路径、修改句数、改前/改后问题消除统计与关键确认项。
+- 若存在阻断性错误（`blocking_errors` 直接打印在 stdout 中，如 `CLAIM_INFLATION_L1_TO_L3`、`QUALIFIER_DROPPED`、`DROPPED_OR_ALTERED_*`、`FABRICATED_*`、`TERMINOLOGY_DRIFT`、`NEGATION_DROPPED`），仅修订 `/app/work/edit_pack.json` 中对应句子并重跑步骤 3 至 `exit 0` 后立即停机。
 
-python -B "<SKILL_DIR>/scripts/build_result_json.py" \
-  --case-json /input/case.json \
-  --profile /app/work/manuscript_profile.json \
-  --ledger /app/work/polish_ledger.json \
-  --audit /app/work/polish_audit.json \
-  --manuscript /app/output/polished_manuscript.md \
-  --ledger-md /app/output/sentence_edit_ledger.md \
-  --term-md /app/output/terminology_sheet.md \
-  --confirm-md /app/output/author_confirmation_list.md \
-  --out /app/output/result.json
-```
+## 4. 产出清单（`/app/output/`）
+
+1. **`polished_manuscript.{tex|md|txt}`**：原位格式无损重构的完整可编辑润色稿（100% 透传代码块、`\begin{equation}`、表格与 LaTeX 结构）。
+2. **`sentence_edit_ledger.md`**：逐句对照表（含原文、改文、词级编辑率与 `[-old-][+new+]` 差异、修改类型、理由及作者确认标记）。
+3. **`terminology_sheet.md`**：锁定术语表、改前漂移诊断及**改后全篇一致性回扫结果**。
+4. **`author_confirmation_list.md`**：待作者核对的语义歧义、术语冲突与边界项清单。
+5. **`polish_audit.json` & `polish_audit.md`**：四维量化审计与改前/改后对比报告。
+6. **`result.json`**：Harbor 契约合规结构化结果（含 `case_id`、全部 `output_contract` 字段、`status`、`change_records`、`artifacts`、`uncertainty`）。
 
 ## 5. 异常处理与边界策略
 
 | 异常情形 | 处理方式 |
 |---|---|
-| **中英混排或 `\xa0` 编码污染** | `pre_scan_manuscript.py` 自动诊断 `nbsp_pollution` 与混排统计，仅清洗异常空白，不改语义。 |
-| **术语表内部冲突或缩写未先定义** | 在 `terminology_sheet.md` 与 `author_confirmation_list.md` 显式列出，交作者确认唯一规范写法。 |
-| **原句事实模糊或疑似逻辑矛盾** | 不擅自猜改数据或结论，置 `requires_author_confirmation: true` 并附追问说明。 |
+| **中英混排或 `\u00a0` 编码污染** | `pre_scan_manuscript.py` 自动诊断 `nbsp_pollution` 与混排语言统计，仅清洗异常空白不改语义。 |
+| **术语表内部冲突或缩写未先定义** | 在 `edit_pack.json` 中锁定统一写法并于首次出现处补全全称；若无法确定全称则标 `requires_author_confirmation: true` 交作者确认。 |
+| **多稿件或目标语域不明** | 依据正文体裁信号自动推断五语域之一，并在 `global_notes` 与 `author_confirmation_list.md` 说明推断依据；如题面另有要求，以题面为准。 |
 
 ## 6. 最小调用示例（Example Only）
 
-详见 `<SKILL_DIR>/examples/minimal_polish_example/README.md`。
+详见 `<SKILL_DIR>/examples/minimal_polish_example/README.md`（独立脚本 `audit_polish_fidelity.py`、`render_polished_outputs.py`、`build_result_json.py` 亦可分步单独调用）。

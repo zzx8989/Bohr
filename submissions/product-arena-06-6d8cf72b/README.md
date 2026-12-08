@@ -6,13 +6,14 @@
 
 ```text
 .
-├── SKILL.md                                     # Skill 核心指令与四步闭环流程
-├── SUBMISSION.md                                # 参赛提交说明（好任务 / 好作品 / 好效果）
+├── SKILL.md                                     # Skill 核心指令与极速三步紧凑 Pack 闭环
+├── SUBMISSION.md                                # 参赛提交说明（好任务 / 好作品 / 好效果与 dsh 对照）
 ├── README.md                                    # 使用说明与本地自检指南
 ├── scripts/
-│   ├── parse_paper_structure.py                 # 论文骨架、双栏重组、有效锚点与前提候选取样
-│   ├── audit_notes.py                           # 章节顺序/卡片要素/锚点数值/知识点去重审计
-│   ├── render_notes.py                          # 渲染 Markdown 卡片笔记与 JSONL 知识点库
+│   ├── parse_paper_structure.py                 # 论文骨架、双栏重组（含 pypdf tm[5] 修复）、有效锚点与前提候选取样
+│   ├── apply_notes_pack.py                      # 紧凑 notes_pack 编译、结论前提矩阵组装与一键闭环流水线
+│   ├── audit_notes.py                           # 章节顺序/卡片要素/锚点数值（防结构号误报）/前提绑定与冲突审计
+│   ├── render_notes.py                          # 渲染 Markdown 笔记/前提矩阵/倒排索引、JSONL 知识点库与横向对比 CSV
 │   └── build_result_json.py                     # 组装 Harbor 合规的 /app/output/result.json
 ├── references/
 │   ├── note_schema_and_anchor_spec.md           # 字段字典与锚点定位规范

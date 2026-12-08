@@ -12,6 +12,12 @@ import json
 from pathlib import Path
 from typing import Any
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from audit_polish_fidelity import compute_minimal_edit_metrics  # noqa: E402
+
 
 def reconstruct_manuscript(profile: dict[str, Any], ledger: dict[str, Any]) -> str:
     entry_map = {
@@ -53,21 +59,30 @@ def render_sentence_edit_ledger(ledger: dict[str, Any], audit: dict[str, Any] | 
         f"- **源稿件**：`{ledger.get('manuscript_source')}` | **目标语域**：`{ledger.get('target_register')}`",
         f"- **总句数**：`{len(entries)}` | **实际修改句数**：`{len(changed)}` | **原样保留句数**：`{len(entries) - len(changed)}`",
         "",
-        "| 句号 | 章节 | 原文（Original） | 改文（Polished） | 修改类型 | 修改理由 | 需作者确认 |",
-        "|---|---|---|---|---|---|---|",
+        "| 句号 | 章节 | 原文（Original） | 改文（Polished） | 最小编辑率与差异 | 修改类型 | 修改理由 | 需作者确认 |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for e in changed:
         sid = e.get("sentence_id", "")
         sec = str(e.get("section", "")).replace("|", "\\|")
-        orig = str(e.get("original", "")).replace("|", "\\|").replace("\n", " ")
-        pol = str(e.get("polished", "")).replace("|", "\\|").replace("\n", " ")
+        orig_raw = str(e.get("original", ""))
+        pol_raw = str(e.get("polished", ""))
+        orig = orig_raw.replace("|", "\\|").replace("\n", " ")
+        pol = pol_raw.replace("|", "\\|").replace("\n", " ")
+        er = e.get("edit_ratio")
+        idiff = e.get("inline_diff")
+        if er is None or idiff is None:
+            dm = compute_minimal_edit_metrics(orig_raw, pol_raw)
+            er = dm["edit_ratio"]
+            idiff = dm["inline_diff"]
+        diff_cell = f"`{float(er)*100:.1f}%` " + str(idiff or "").replace("|", "\\|").replace("\n", " ")
         etypes = ", ".join(e.get("edit_types") or [])
         rat = str(e.get("rationale", "")).replace("|", "\\|").replace("\n", " ")
         conf = "是: " + str(e.get("author_confirmation_note") or "请核对") if e.get("requires_author_confirmation") else "否"
-        lines.append(f"| `{sid}` | {sec} | {orig} | {pol} | `{etypes}` | {rat} | {conf} |")
+        lines.append(f"| `{sid}` | {sec} | {orig} | {pol} | {diff_cell} | `{etypes}` | {rat} | {conf} |")
 
     if not changed:
-        lines.append("| - | - | 无修改 | 无修改 | - | 原句已符合学术规范 | 否 |")
+        lines.append("| - | - | 无修改 | 无修改 | `0.0%` | - | 原句已符合学术规范 | 否 |")
 
     if audit and audit.get("findings"):
         lines.extend(["", "## 审计提示与冲突", ""])
@@ -76,8 +91,14 @@ def render_sentence_edit_ledger(ledger: dict[str, Any], audit: dict[str, Any] | 
     return "\n".join(lines) + "\n"
 
 
-def render_terminology_sheet(profile: dict[str, Any], glossary: dict[str, Any] | None = None) -> str:
+def render_terminology_sheet(
+    profile: dict[str, Any],
+    glossary: dict[str, Any] | None = None,
+    audit: dict[str, Any] | None = None,
+) -> str:
     tscan = profile.get("terminology_scan") or {}
+    post_tscan = (audit or {}).get("post_terminology_scan") or {}
+    ba = (audit or {}).get("before_after_diagnostics") or {}
     lines = [
         "# 统一术语与缩写核查表（Terminology & Acronym Sheet）",
         "",
@@ -96,13 +117,29 @@ def render_terminology_sheet(profile: dict[str, Any], glossary: dict[str, Any] |
     else:
         lines.append("- 未传入外部锁定术语表。")
 
-    lines.extend(["", "## 2. 自动检测到的缩写首次定义与拼写变体", ""])
+    lines.extend(["", "## 2. 改前检测到的缩写与拼写漂移", ""])
     for issue in tscan.get("acronym_issues") or []:
-        lines.append(f"- **[{issue.get('type')}]** `{issue.get('acronym')}` ({issue.get('sentence_id')}): {issue.get('detail')}")
+        lines.append(f"- **[{issue.get('type')}]** `{issue.get('acronym')}` ({issue.get('first_sentence_id', issue.get('sentence_id', '-'))}): {issue.get('detail')}")
     for cl in tscan.get("variant_clusters") or []:
         lines.append(f"- **[variant_drift]** `{cl.get('concept_key')}`: {cl.get('observed_forms')}")
     if not (tscan.get("acronym_issues") or tscan.get("variant_clusters")):
-        lines.append("- 未检测到未定义缩写或拼写/连字符变体漂移。")
+        lines.append("- 改前未检测到未定义缩写或拼写/连字符变体漂移。")
+
+    if post_tscan:
+        lines.extend(["", "## 3. 改后全篇一致性回扫结果（Post-Polish Verification）", ""])
+        lines.append(
+            f"- 拼写/连字符漂移簇：`{ba.get('variant_clusters_before', 0)} → {ba.get('variant_clusters_after', 0)}` | "
+            f"缩写问题：`{ba.get('acronym_issues_before', 0)} → {ba.get('acronym_issues_after', 0)}`"
+        )
+        rem_vc = post_tscan.get("variant_clusters") or []
+        rem_ai = post_tscan.get("acronym_issues") or []
+        if not rem_vc and not rem_ai:
+            lines.append("- 全篇改后回扫通过：无残留拼写漂移簇或缩写定义异常。")
+        else:
+            for cl in rem_vc:
+                lines.append(f"- **[residual_variant_drift]** `{cl.get('concept_key')}`: {cl.get('observed_forms')}")
+            for ai in rem_ai:
+                lines.append(f"- **[residual_{ai.get('type')}]** `{ai.get('acronym')}`: {ai.get('detail')}")
     return "\n".join(lines) + "\n"
 
 
@@ -144,7 +181,7 @@ def main() -> int:
 
     polished_text = reconstruct_manuscript(profile, ledger)
     ledger_md = render_sentence_edit_ledger(ledger, audit)
-    term_md = render_terminology_sheet(profile, glossary)
+    term_md = render_terminology_sheet(profile, glossary, audit)
     confirm_md = render_confirmation_list(ledger, audit)
 
     for path_str, content in (

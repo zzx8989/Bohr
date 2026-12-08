@@ -20,6 +20,7 @@ sys.dont_write_bytecode = True
 
 import argparse
 from collections import Counter
+import difflib
 import json
 from pathlib import Path
 import re
@@ -30,6 +31,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from pre_scan_manuscript import (  # noqa: E402
+    detect_acronyms_and_variants,
     detect_epistemic_hedges,
     extract_protected_anchors,
     scan_style_diagnostics,
@@ -45,10 +47,55 @@ ALLOWED_EDIT_TYPES = {
 }
 
 NEGATION_RE = re.compile(
-    r"\b(?:not|never|no|neither|nor|cannot|can't|won't|does not|do not|did not|fails? to|without|lack(?:s|ing)?)\b|"
-    r"(?:未|并未|没有|不能|无法|并不|并非|不足以|缺乏|不具)",
+    r"\b(?:not|never|no|neither|nor|cannot|can't|won't|does not|do not|did not|fails? to|without|lack(?:s|ing)?|"
+    r"unable to|rarely|seldom|hardly|no longer|little evidence|insufficient)\b|"
+    r"(?:未|并未|没有|不能|无法|并不|并非|不足以|缺乏|不具|难以|尚无|罕见|几乎不)",
     re.IGNORECASE,
 )
+
+_TOKEN_RE = re.compile(r"\\[a-zA-Z]+\*?|\$[^$\n]+\$|[\u4e00-\u9fff]|[A-Za-z0-9_.\-%]+|[^\s]")
+
+
+def tokenize_for_diff(text: str) -> list[str]:
+    return _TOKEN_RE.findall(text or "")
+
+
+def compute_minimal_edit_metrics(original: str, polished: str) -> dict[str, Any]:
+    """Compute token-level edit ratio (0=identical, 1=full rewrite) and compact inline diff snippets."""
+    if original == polished:
+        return {"edit_ratio": 0.0, "inline_diff": "", "changed_spans": 0}
+    a = tokenize_for_diff(original)
+    b = tokenize_for_diff(polished)
+    if not a and not b:
+        return {"edit_ratio": 0.0, "inline_diff": "", "changed_spans": 0}
+    sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
+    edit_ratio = round(1.0 - sm.ratio(), 4)
+    snippets: list[str] = []
+    changed_spans = 0
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == "equal":
+            continue
+        changed_spans += 1
+        old_s = " ".join(a[i1:i2]).strip()
+        new_s = " ".join(b[j1:j2]).strip()
+        if tag == "replace":
+            snippets.append(f"[-{old_s}-] [+{new_s}+]")
+        elif tag == "delete":
+            snippets.append(f"[-{old_s}-]")
+        elif tag == "insert":
+            snippets.append(f"[+{new_s}+]")
+    return {
+        "edit_ratio": edit_ratio,
+        "inline_diff": "; ".join(snippets[:8]) + (" ..." if len(snippets) > 8 else ""),
+        "changed_spans": changed_spans,
+    }
+
+
+def _is_measured_numeric_anchor(item: dict[str, Any]) -> bool:
+    unit = str(item.get("unit") or "").strip()
+    val = str(item.get("value") or "")
+    raw = str(item.get("raw") or "")
+    return bool(unit) or ("." in val) or ("±" in val) or ("e" in val.lower()) or ("%" in raw)
 
 
 def _anchor_norms(anchors: dict[str, list[dict[str, Any]]], key: str) -> Counter[str]:
@@ -92,6 +139,9 @@ def audit_polish(
     term_passed = 0
     residual_style_count = 0
     confirm_count = 0
+    modified_edit_ratios: list[float] = []
+    excessive_rewrite_count = 0
+    polished_sentences_for_rescan: list[dict[str, Any]] = []
 
     for s in prof_sents:
         sid = s["sentence_id"]
@@ -103,6 +153,7 @@ def audit_polish(
         pol = str(entry.get("polished") if entry.get("polished") is not None else orig)
         action = str(entry.get("action") or ("modified" if pol != orig else "unchanged"))
         is_modified = (pol.strip() != orig.strip()) or action == "modified"
+        polished_sentences_for_rescan.append({"sentence_id": sid, "section": s.get("section", ""), "original": pol})
 
         if entry.get("requires_author_confirmation"):
             confirm_count += 1
@@ -120,10 +171,29 @@ def audit_polish(
                 add_finding("error", "rationale", "MISSING_RATIONALE", sid, "Modified sentence lacks explanatory 'rationale'.")
             if etypes and not invalid_types and len(rat) >= 6:
                 rationale_complete += 1
+
+            # Minimal-Edit Ratio Gate ("最小编辑原则")
+            diff_m = compute_minimal_edit_metrics(orig, pol)
+            er = diff_m["edit_ratio"]
+            modified_edit_ratios.append(er)
+            if (
+                er > 0.68
+                and len(tokenize_for_diff(orig)) >= 10
+                and "chinglish_idiomaticity" not in etypes
+                and not entry.get("allow_structural_rewrite")
+            ):
+                excessive_rewrite_count += 1
+                add_finding(
+                    "warning",
+                    "minimal_edit",
+                    "EXCESSIVE_REWRITE_RISK",
+                    sid,
+                    f"High sentence edit ratio ({er:.2f} > 0.68) without 'chinglish_idiomaticity'; verify minimal-edit fidelity.",
+                )
         else:
             unchanged_count += 1
 
-        # 1. Protected Anchor Conservation ("没改坏")
+        # 1. Protected Anchor Conservation + Anti-Fabrication ("没改坏")
         orig_anc = s.get("protected_anchors") or extract_protected_anchors(orig)
         pol_anc = extract_protected_anchors(pol)
         for kind in ("numbers_and_units", "formulas", "citations", "cross_refs"):
@@ -141,6 +211,30 @@ def audit_polish(
                         sid,
                         f"Protected {kind} anchor '{norm_val}' from original was dropped or altered during polishing.",
                     )
+            # Check newly introduced (potentially fabricated) citations, cross-refs, or measured numbers+units
+            if kind in ("citations", "cross_refs"):
+                for norm_val, cnt in p_cnt.items():
+                    if cnt > o_cnt.get(norm_val, 0):
+                        add_finding(
+                            "error",
+                            "factual_anchors",
+                            f"FABRICATED_{kind.upper()}",
+                            sid,
+                            f"Polished sentence introduced new {kind} anchor '{norm_val}' not present in original.",
+                        )
+            elif kind == "numbers_and_units":
+                measured_pol = Counter(
+                    item["norm"] for item in pol_anc.get(kind, []) if _is_measured_numeric_anchor(item)
+                )
+                for norm_val, cnt in measured_pol.items():
+                    if cnt > o_cnt.get(norm_val, 0):
+                        add_finding(
+                            "error",
+                            "factual_anchors",
+                            "FABRICATED_MEASURED_NUMBER",
+                            sid,
+                            f"Polished sentence introduced measured numeric anchor '{norm_val}' absent from original.",
+                        )
 
         # 2. Epistemic Hedging & Negation Conservation ("没改坏")
         orig_hedges = s.get("epistemic_hedges") or detect_epistemic_hedges(orig)
@@ -153,7 +247,11 @@ def audit_polish(
         pol_l2 = pol_hedges.get("level2_conditional_correlational") or []
         pol_l3 = pol_hedges.get("level3_strong_causal") or []
 
-        if orig_l1 and not pol_l1 and len(pol_l3) > len(orig_l3):
+        orig_l3_labels = {x.split(":", 1)[0] for x in orig_l3}
+        pol_l3_labels = {x.split(":", 1)[0] for x in pol_l3}
+        added_l3 = sorted(pol_l3_labels - orig_l3_labels) or (pol_l3 if len(pol_l3) > len(orig_l3) else [])
+
+        if orig_l1 and not pol_l1 and added_l3:
             add_finding(
                 "error",
                 "hedging_conservation",
@@ -169,7 +267,7 @@ def audit_polish(
                 sid,
                 f"Tentative hedge(s) {orig_l1} disappeared in polished text without preserving uncertainty strength.",
             )
-        elif orig_l2 and not pol_l2 and len(pol_l3) > len(orig_l3):
+        elif orig_l2 and not pol_l2 and added_l3:
             add_finding(
                 "error",
                 "hedging_conservation",
@@ -226,24 +324,60 @@ def audit_polish(
                 f"Residual style diagnostic '{d['matched']}': {d['hint']}",
             )
 
+    # 4. Post-Polish Full-Document Terminology & Acronym Re-Scan ("全篇一致性回扫")
+    pre_tscan = profile.get("terminology_scan") or {}
+    pre_diag = profile.get("diagnostic_summary") or {}
+    post_tscan = detect_acronyms_and_variants(polished_sentences_for_rescan)
+    for vc in post_tscan.get("variant_clusters") or []:
+        add_finding(
+            "warning",
+            "terminology",
+            "RESIDUAL_VARIANT_DRIFT",
+            "DOCUMENT",
+            f"Hyphenation/spelling drift still present after polishing for '{vc.get('concept_key')}': {vc.get('observed_forms')}",
+        )
+    for ai in post_tscan.get("acronym_issues") or []:
+        if ai.get("type") in {"used_before_definition", "redundant_redefinition"}:
+            add_finding(
+                "warning",
+                "terminology",
+                f"RESIDUAL_{str(ai.get('type')).upper()}",
+                str(ai.get("first_sentence_id") or "DOCUMENT"),
+                str(ai.get("detail") or ""),
+            )
+
     err_cnt = sum(1 for f in findings if f["severity"] == "error")
     warn_cnt = sum(1 for f in findings if f["severity"] == "warning")
     anchor_rate = round(anchors_conserved / anchors_checked, 4) if anchors_checked else 1.0
     term_rate = round(term_passed / term_checks, 4) if term_checks else 1.0
     rationale_rate = round(rationale_complete / modified_count, 4) if modified_count else 1.0
+    mean_edit_ratio = round(sum(modified_edit_ratios) / len(modified_edit_ratios), 4) if modified_edit_ratios else 0.0
+
+    before_after = {
+        "style_issues_before": int(pre_diag.get("style_and_chinglish_issue_count", 0)),
+        "style_issues_after": residual_style_count,
+        "variant_clusters_before": len(pre_tscan.get("variant_clusters") or []),
+        "variant_clusters_after": len(post_tscan.get("variant_clusters") or []),
+        "acronym_issues_before": len(pre_tscan.get("acronym_issues") or []),
+        "acronym_issues_after": len(post_tscan.get("acronym_issues") or []),
+    }
 
     status = "pass" if err_cnt == 0 else "needs_revision"
     return {
-        "schema_version": "academic-polish-audit/v1",
+        "schema_version": "academic-polish-audit/v2",
         "source_file": profile.get("source_file"),
         "target_register": target_register,
         "status": status,
         "error_count": err_cnt,
         "warning_count": warn_cnt,
+        "before_after_diagnostics": before_after,
+        "post_terminology_scan": post_tscan,
         "metrics": {
             "total_sentences": len(prof_sents),
             "modified_sentences": modified_count,
             "unchanged_sentences": unchanged_count,
+            "mean_edit_ratio_modified": mean_edit_ratio,
+            "excessive_rewrite_warnings": excessive_rewrite_count,
             "anchor_conservation_rate": anchor_rate,
             "anchors_conserved": anchors_conserved,
             "anchors_total": anchors_checked,
@@ -258,19 +392,20 @@ def audit_polish(
 
 def render_audit_markdown(audit: dict[str, Any]) -> str:
     m = audit["metrics"]
+    ba = audit.get("before_after_diagnostics") or {}
     lines = [
         "# 学术语言润色保真度审计报告",
         "",
         f"- **源稿件**：`{audit.get('source_file')}` | **目标语域**：`{audit.get('target_register')}`",
         f"- **审计结论**：`{audit['status']}`（错误：`{audit['error_count']}`，警告：`{audit['warning_count']}`）",
         "",
-        "## 1. 四维质量指标总览",
+        "## 1. 四维质量指标与改前/改后对比",
         "",
         "| 维度 | 核心指标 | 实测值 |",
         "|---|---|---|",
-        f"| **改得对/最小编辑** | 修改句数 / 总句数 | `{m['modified_sentences']} / {m['total_sentences']}`（保留原句 `{m['unchanged_sentences']}` 句） |",
+        f"| **改得对/最小编辑** | 修改句数 / 平均词级编辑率 | `{m['modified_sentences']} / {m['total_sentences']}`（保留 `{m['unchanged_sentences']}` 句，改句均值编辑率 `{m.get('mean_edit_ratio_modified', 0.0)*100:.1f}%`） |",
         f"| **没改坏（硬事实）** | 数值/公式/引用/图表锚点守恒率 | `{m['anchor_conservation_rate']*100:.1f}%`（`{m['anchors_conserved']}/{m['anchors_total']}`） |",
-        f"| **说得像（术语/语域）** | 锁定术语一致率 / 残留表达告警 | `{m['terminology_consistency_rate']*100:.1f}%` / `{m['residual_style_warnings']}` 条 |",
+        f"| **说得像（术语/语域）** | 锁定术语一致率 / 风格与漂移消除 | `{m['terminology_consistency_rate']*100:.1f}%`；风格告警 `{ba.get('style_issues_before', 0)} → {ba.get('style_issues_after', 0)}`，拼写漂移簇 `{ba.get('variant_clusters_before', 0)} → {ba.get('variant_clusters_after', 0)}`，缩写问题 `{ba.get('acronym_issues_before', 0)} → {ba.get('acronym_issues_after', 0)}` |",
         f"| **讲得清（修改理由）** | 改句类型与理由完备率 | `{m['rationale_completeness_rate']*100:.1f}%`（需作者确认 `{m['author_confirmations_flagged']}` 处） |",
         "",
         "## 2. 审计问题明细",

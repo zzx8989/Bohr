@@ -3,9 +3,12 @@
 
 from __future__ import annotations
 
+import sys
+
+sys.dont_write_bytecode = True
+
 import argparse
 import json
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -60,6 +63,8 @@ def main() -> int:
     parser.add_argument("--audit", required=True, help="Path to notes_audit.json.")
     parser.add_argument("--notes-md", default=None, help="Optional path to literature_notes.md.")
     parser.add_argument("--jsonl", default=None, help="Optional path to knowledge_units.jsonl.")
+    parser.add_argument("--csv", default=None, help="Optional path to comparable_card.csv.")
+    parser.add_argument("--audit-md", default=None, help="Optional path to notes_audit.md.")
     parser.add_argument("--overrides-json", default=None, help="Optional JSON overrides.")
     parser.add_argument("--out", default="result.json", help="Output path for result.json.")
     parser.add_argument("--status", choices=["completed", "partial", "failed"], default=None)
@@ -92,8 +97,10 @@ def main() -> int:
         "literature_notes_json": existing_posix(args.notes),
         "literature_notes_md": existing_posix(args.notes_md),
         "knowledge_units_jsonl": existing_posix(args.jsonl),
+        "comparable_card_csv": existing_posix(args.csv),
         "paper_skeleton_json": existing_posix(args.skeleton),
         "notes_audit_json": existing_posix(args.audit),
+        "notes_audit_md": existing_posix(args.audit_md),
     }
 
     summary_text = (
@@ -102,12 +109,14 @@ def main() -> int:
         f"{len(notes_data.get('knowledge_units') or [])} searchable knowledge units, "
         f"{len(unrep)} unreported item(s)). "
         f"SectionCoverage={metrics.get('core_section_coverage_rate', 0)*100:.1f}%, "
-        f"AnchorNumericGrounding={metrics.get('anchor_and_numeric_grounding_rate', 0)*100:.1f}%."
+        f"AnchorNumericGrounding={metrics.get('anchor_and_numeric_grounding_rate', 0)*100:.1f}%, "
+        f"PreconditionBinding={metrics.get('precondition_binding_rate', 1.0)*100:.1f}%."
     )
 
     reading_result = {
         "paper_metadata": notes_data.get("paper_metadata", {}),
         "paper_card": notes_data.get("paper_card", {}),
+        "claim_precondition_matrix": notes_data.get("claim_precondition_matrix", []),
         "section_summaries": notes_data.get("section_summaries", []),
         "knowledge_units": notes_data.get("knowledge_units", []),
         "metrics": metrics,
@@ -156,11 +165,14 @@ def main() -> int:
         "reading_result": reading_result,
         "notes": reading_result,
         "paper_card": notes_data.get("paper_card", {}),
+        "claim_precondition_matrix": notes_data.get("claim_precondition_matrix", []),
+        "section_summaries": notes_data.get("section_summaries", []),
         "knowledge_units": notes_data.get("knowledge_units", []),
         "evidence_and_boundaries": evidence_and_boundaries,
         "uncertainty": uncertainty,
         "change_records": change_records,
         "artifacts": artifacts,
+        "deliverables": artifacts,
         "run_status": run_status,
         "audit_summary": audit_data,
     }

@@ -257,6 +257,9 @@ COLLOQUIAL_PROMOTIONAL_PATTERNS: list[tuple[str, str, re.Pattern[str]]] = [
     ("zh_promotional", "众所周知/显而易见/不言而喻", re.compile(r"众所周知|显而易见|不言而喻")),
     ("zh_hyperbole", "极大地颠覆/史无前例/填补空白/遥遥领先", re.compile(r"极大地颠覆|史无前例|填补(?:了)?(?:世界|国内|行业)?空白|遥遥领先|完美无缺|颠覆性突破")),
     ("zh_colloquial_slang", "防坑/踩坑/脑补/秒杀/吊打", re.compile(r"防坑|踩坑|脑补|秒杀|吊打|贴合不紧")),
+    ("promotional_zh_overclaim", "极大/极其/完美/彻底解决", re.compile(r"极大地?(?:提升|改善|促进|降低)|极其优异|完美解决|彻底解决")),
+    ("vague_colloquial_en", "more and more / nowadays / really / very good", re.compile(r"\b(?:more\s+and\s+more|nowadays|very\s+good|really\s+(?:good|high|important|useful)|pretty\s+(?:good|high))\b", re.IGNORECASE)),
+    ("cliche_filler_en", "as we all know / it is well known that / play an important role", re.compile(r"\b(?:as\s+we\s+all\s+know|it\s+is\s+well\s+known\s+that|plays?\s+an?\s+(?:very\s+)?important\s+role\s+in)\b", re.IGNORECASE)),
 ]
 
 CHINGLISH_PATTERNS: list[tuple[str, str, re.Pattern[str]]] = [
@@ -271,6 +274,9 @@ CHINGLISH_PATTERNS: list[tuple[str, str, re.Pattern[str]]] = [
     ("collocation_error", "increase infinitely -> be increased indefinitely", re.compile(r"\bincrease\s+infinitely\b", re.IGNORECASE)),
     ("chinglish_verb_prep", "making other parameters at -> holding other parameters at", re.compile(r"\bmaking\s+other\s+parameters\s+at\b", re.IGNORECASE)),
     ("awkward_passive_gerund", "feasibility of ... being applied on", re.compile(r"\bfeasibility\s+of\s+[^,.;]{3,50}\s+being\s+applied\s+on\b", re.IGNORECASE)),
+    ("chinglish_preposition", "compared to/with ... has better -> outperforms / shows higher", re.compile(r"\bcompared\s+(?:to|with)\s+[^,.;]{3,40},\s*(?:our|this|the)\s+(?:method|model|pad|system)\s+has\s+better\b", re.IGNORECASE)),
+    ("chinglish_subject_verb", "technology/method/data have / it do not / force require", re.compile(r"\b(?:technology|method|approach|system|model|pad|force|pressure)\s+have\b|\bit\s+do\s+not\b", re.IGNORECASE)),
+    ("chinglish_redundant_verb", "can be able to / achieve to / discuss about / emphasize on", re.compile(r"\b(?:can\s+be\s+able\s+to|discuss\s+about|emphasize\s+on|comprise\s+of|consist\s+with)\b", re.IGNORECASE)),
     ("nbsp_pollution", "non-breaking space (\\u00a0) pollution", re.compile(r"\u00a0")),
 ]
 
@@ -330,9 +336,28 @@ def _blank_span(buf: list[str], start: int, end: int) -> None:
 
 
 def _unwrap_latex_for_numeric_scan(text: str) -> str:
-    """Unwrap harmless LaTeX text/unit macros while keeping numeric tokens visible."""
+    """Unwrap harmless LaTeX text/unit/siunitx macros while keeping numeric tokens visible."""
     s = text
     s = s.replace("\u00a0", " ")
+    # Handle siunitx \SI{val}{unit} and \qty{val}{unit}
+    def _si_repl(m: re.Match[str]) -> str:
+        val = m.group(1).strip()
+        raw_u = m.group(2)
+        unit_tok = (
+            raw_u.replace(r"\kilo\volt", "kV")
+            .replace(r"\kilo\pascal", "kPa")
+            .replace(r"\mega\pascal", "MPa")
+            .replace(r"\micro\meter", "μm")
+            .replace(r"\milli\meter", "mm")
+            .replace(r"\percent", "%")
+            .replace(r"\hertz", "Hz")
+            .replace(r"\second", "s")
+            .replace(r"\celsius", "°C")
+            .replace("\\", " ")
+        )
+        return f" {val} {unit_tok.strip()} "
+
+    s = re.sub(r"\\(?:SI|qty)\{([^{}]+)\}\{([^{}]+)\}", _si_repl, s)
     s = re.sub(r"\\(?:text|mathrm|textrm|mathit)\{([^{}]*)\}", r" \1 ", s)
     s = s.replace(r"\mu", "μ").replace(r"\pm", "±").replace(r"\times", "×")
     s = s.replace(r"\leq", "≤").replace(r"\le", "≤").replace(r"\geq", "≥").replace(r"\ge", "≥")
@@ -1278,6 +1303,61 @@ def scan_manuscript_file(
     }
 
 
+def render_prescan_markdown(profile: dict[str, Any]) -> str:
+    """Render a compact LLM-friendly sentence & diagnostic table so the agent never needs to parse huge JSON."""
+    tscan = profile.get("terminology_scan") or {}
+    lines: list[str] = [
+        f"# Manuscript Pre-Scan Summary (`{profile.get('source_file')}`)",
+        "",
+        f"- **Format**: `{profile.get('format')}` | **Language**: `{profile.get('language')}` | "
+        f"**Target Register**: `{profile.get('target_register')}` (inferred=`{profile.get('register_inferred')}`)",
+        f"- **Sentences**: `{profile.get('sentence_count')}` | "
+        f"**Protected Anchors**: `{profile.get('anchor_totals')}` | "
+        f"**Hedging Baseline**: `{profile.get('hedging_totals')}`",
+        f"- **Pre-Scan Diagnostics**: `{profile.get('diagnostic_summary')}`",
+        "",
+    ]
+
+    if tscan.get("acronym_issues") or tscan.get("variant_clusters"):
+        lines.extend(["## 1. Document-Wide Terminology & Acronym Issues", ""])
+        for ai in tscan.get("acronym_issues") or []:
+            lines.append(f"- **[{ai.get('type')}]** `{ai.get('acronym')}`: {ai.get('detail')}")
+        for vc in tscan.get("variant_clusters") or []:
+            lines.append(f"- **[variant_drift]** `{vc.get('concept_key')}`: {vc.get('observed_forms')}")
+        lines.append("")
+
+    lines.extend(["## 2. Sentence-by-Sentence Index (Edit ONLY Sentences That Need Improvement)", ""])
+    cur_sec = None
+    for s in profile.get("sentences") or []:
+        if s.get("section") != cur_sec:
+            cur_sec = s.get("section")
+            lines.append(f"### Section: {cur_sec}")
+        sid = s["sentence_id"]
+        orig = s["original"]
+        anc = s.get("protected_anchors") or {}
+        anc_tags = []
+        for k in ("numbers_and_units", "formulas", "citations", "cross_refs"):
+            vals = [x["raw"] for x in anc.get(k) or []]
+            if vals:
+                anc_tags.append(f"{k}={vals}")
+        hedges = s.get("epistemic_hedges") or {}
+        h_tags = [f"{lv}:{vals}" for lv, vals in hedges.items() if vals]
+        diags = s.get("style_diagnostics") or []
+        d_tags = [f"{d['category']}({d['matched']})" for d in diags]
+        lines.append(f"- **`{sid}`**: {orig}")
+        meta_bits = []
+        if anc_tags:
+            meta_bits.append("FROZEN[" + "; ".join(anc_tags) + "]")
+        if h_tags:
+            meta_bits.append("HEDGES[" + "; ".join(h_tags) + "]")
+        if d_tags:
+            meta_bits.append("ISSUES[" + "; ".join(d_tags) + "]")
+        if meta_bits:
+            lines.append("  - " + " | ".join(meta_bits))
+    lines.append("")
+    return "\n".join(lines)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Pre-scan an academic manuscript to freeze factual anchors, hedging levels, and terminology diagnostics."
@@ -1290,6 +1370,11 @@ def main() -> int:
         help="Target academic register (default: auto-infer).",
     )
     parser.add_argument("--out", required=True, help="Output path for manuscript_profile.json.")
+    parser.add_argument(
+        "--out-md",
+        default=None,
+        help="Optional output path for compact LLM-readable pre_scan_summary.md.",
+    )
     parser.add_argument(
         "--skeleton-ledger",
         default=None,
@@ -1306,6 +1391,11 @@ def main() -> int:
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(profile, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    if args.out_md:
+        md_path = Path(args.out_md)
+        md_path.parent.mkdir(parents=True, exist_ok=True)
+        md_path.write_text(render_prescan_markdown(profile), encoding="utf-8")
 
     if args.skeleton_ledger:
         skel_path = Path(args.skeleton_ledger)
@@ -1327,6 +1417,7 @@ def main() -> int:
                 "hedging_totals": profile["hedging_totals"],
                 "diagnostic_summary": profile["diagnostic_summary"],
                 "out": out_path.as_posix(),
+                "out_md": Path(args.out_md).as_posix() if args.out_md else None,
             },
             ensure_ascii=False,
             indent=2,

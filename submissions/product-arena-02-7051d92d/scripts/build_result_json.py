@@ -65,6 +65,7 @@ def main() -> int:
     parser.add_argument("--ledger-md", default=None, help="Optional path to sentence_edit_ledger.md.")
     parser.add_argument("--term-md", default=None, help="Optional path to terminology_sheet.md.")
     parser.add_argument("--confirm-md", default=None, help="Optional path to author_confirmation_list.md.")
+    parser.add_argument("--audit-md", default=None, help="Optional path to polish_audit.md.")
     parser.add_argument("--overrides-json", default=None, help="Optional JSON overrides.")
     parser.add_argument("--out", default="result.json", help="Output path for result.json.")
     parser.add_argument("--status", choices=["completed", "partial", "failed"], default=None)
@@ -98,9 +99,12 @@ def main() -> int:
             "section": e.get("section"),
             "original": e.get("original"),
             "polished": e.get("polished"),
+            "edit_ratio": e.get("edit_ratio"),
+            "inline_diff": e.get("inline_diff", ""),
             "edit_types": e.get("edit_types", []),
             "rationale": e.get("rationale", ""),
             "requires_author_confirmation": bool(e.get("requires_author_confirmation", False)),
+            "author_confirmation_note": e.get("author_confirmation_note", ""),
         }
         for e in entries
         if isinstance(e, dict)
@@ -117,14 +121,19 @@ def main() -> int:
         "terminology_sheet_md": existing_posix(args.term_md),
         "author_confirmation_list_md": existing_posix(args.confirm_md),
         "polish_audit_json": existing_posix(args.audit),
+        "polish_audit_md": existing_posix(args.audit_md),
     }
 
+    ba = audit.get("before_after_diagnostics") or {}
     summary_text = (
         f"Polished academic manuscript '{profile.get('source_file')}' in '{audit.get('target_register')}' register "
-        f"({metrics.get('modified_sentences', 0)}/{metrics.get('total_sentences', 0)} sentences modified). "
+        f"({metrics.get('modified_sentences', 0)}/{metrics.get('total_sentences', 0)} sentences modified, "
+        f"mean_edit_ratio={metrics.get('mean_edit_ratio_modified', 0.0)*100:.1f}%). "
         f"AnchorConservation={metrics.get('anchor_conservation_rate', 0)*100:.1f}%, "
         f"TerminologyConsistency={metrics.get('terminology_consistency_rate', 0)*100:.1f}%, "
-        f"RationaleCompleteness={metrics.get('rationale_completeness_rate', 0)*100:.1f}%."
+        f"RationaleCompleteness={metrics.get('rationale_completeness_rate', 0)*100:.1f}%, "
+        f"StyleIssues={ba.get('style_issues_before', 0)}->{ba.get('style_issues_after', 0)}, "
+        f"VariantDrift={ba.get('variant_clusters_before', 0)}->{ba.get('variant_clusters_after', 0)}."
     )
 
     target_artifact = {
@@ -132,10 +141,12 @@ def main() -> int:
         "format": profile.get("format"),
         "target_register": audit.get("target_register"),
         "char_count": len(ms_text),
+        "mean_edit_ratio_modified": metrics.get("mean_edit_ratio_modified", 0.0),
     }
     fact_source_mapping = {
         "protected_anchors_conserved": metrics.get("anchors_conserved", 0),
         "protected_anchors_total": metrics.get("anchors_total", 0),
+        "before_after_diagnostics": ba,
         "sentence_edit_records": changed_entries,
     }
     version_and_boundaries = {
@@ -151,6 +162,8 @@ def main() -> int:
         "summary": summary_text,
         "sources": [{"source_file": profile.get("source_file"), "language": profile.get("language")}],
         "target_artifact": target_artifact,
+        "polished_manuscript": ms_path.as_posix(),
+        "polished_text": ms_text,
         "fact_source_mapping": fact_source_mapping,
         "version_and_boundaries": version_and_boundaries,
         "uncertainty": {
@@ -158,7 +171,12 @@ def main() -> int:
             "findings": audit.get("findings", []),
         },
         "change_records": changed_entries,
+        "edits": changed_entries,
+        "edit_ledger": changed_entries,
+        "author_confirmations": version_and_boundaries["author_confirmation_items"],
+        "before_after_diagnostics": ba,
         "artifacts": artifacts,
+        "deliverables": artifacts,
         "audit_summary": audit,
     }
 
