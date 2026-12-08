@@ -1,0 +1,182 @@
+{
+  "schema_version": "1.0",
+  "paper_metadata": {
+    "source_file": "sample_paper.md",
+    "title": "Electroadhesive Footpad Characterization on Glass and Acrylic (Example Only)",
+    "authors": [
+      "Example Author"
+    ],
+    "year": 2025,
+    "doi": null
+  },
+  "paper_card": {
+    "research_question": {
+      "statement": "Quantify shear adhesion pressure, release speed, and humidity operating limits of copper-polyimide electroadhesive footpads on glass and acrylic.",
+      "verification_status": "machine_verified",
+      "anchors": [
+        "P-0001",
+        "P-0003",
+        "P-0004"
+      ]
+    },
+    "data_or_specimens": [
+      {
+        "statement": "Dry float glass and cast acrylic substrates tested across 5 repeated trials at 23 °C and 40% RH.",
+        "verification_status": "machine_verified",
+        "anchors": [
+          "P-0002"
+        ]
+      }
+    ],
+    "method_and_setup": [
+      {
+        "statement": "Copper interdigital electrodes (1.2 mm width, 1.2 mm spacing) in 50 um polyimide film driven at 3.2 kV DC or 5 Hz bipolar square-wave.",
+        "verification_status": "machine_verified",
+        "anchors": [
+          "P-0002",
+          "P-0003"
+        ]
+      }
+    ],
+    "validity_preconditions": [
+      {
+        "precondition": "Stable clamping holds only under dry conditions below 55% RH on float glass and cast acrylic.",
+        "verification_status": "machine_verified",
+        "anchors": [
+          "P-0002",
+          "P-0004"
+        ]
+      }
+    ],
+    "key_quantitative_findings": [
+      {
+        "statement": "At 3.2 kV DC, shear adhesion pressure reaches 15.8 kPa on dry glass and 11.4 kPa on cast acrylic; 5 Hz bipolar square-wave cuts release time from 1.95 s to 0.18 s.",
+        "verification_status": "machine_verified",
+        "anchors": [
+          "P-0003"
+        ]
+      }
+    ],
+    "concrete_limitations": [
+      {
+        "limitation": "Above 80% RH with dust contamination, surface breakdown occurs above 3.8 kV.",
+        "verification_status": "machine_verified",
+        "anchors": [
+          "P-0004"
+        ]
+      }
+    ],
+    "unreported_items": [
+      {
+        "field_or_question": "Long-term cyclic fatigue beyond 10,000 attachment cycles",
+        "status": "not_reported",
+        "reason": "Explicitly stated as not measured in Section 4 (P-0004).",
+        "checked_anchors": [
+          "P-0004"
+        ]
+      }
+    ]
+  },
+  "section_summaries": [
+    {
+      "section_id": "SEC-001",
+      "section_title": "1. Introduction",
+      "argument_role": "Motivates silent electroadhesion over pneumatic grippers and identifies humidity-limit gap.",
+      "summary": "Electroadhesion avoids pneumatic leakage on smooth walls, but humidity operating bounds must be characterized before field deployment.",
+      "transition_to_next": "Motivates fabricating standardized copper-polyimide specimens and humidity-controlled tests in Section 2.",
+      "anchors": [
+        "SEC-001",
+        "P-0001"
+      ]
+    },
+    {
+      "section_id": "SEC-002",
+      "section_title": "2. Materials and Methods",
+      "argument_role": "Specifies electrode geometry, dielectric thickness, substrates, and environmental controls.",
+      "summary": "Copper interdigital pads (1.2 mm width/spacing, 50 um polyimide) were tested 5 times on dry float glass and cast acrylic at 23 °C and 40% RH.",
+      "transition_to_next": "Provides the controlled testbed for DC vs bipolar adhesion/release measurements in Section 3.",
+      "anchors": [
+        "SEC-002",
+        "P-0002"
+      ]
+    },
+    {
+      "section_id": "SEC-003",
+      "section_title": "3. Experimental Results",
+      "argument_role": "Reports baseline DC shear pressures and bipolar release-time speedup.",
+      "summary": "At 3.2 kV DC, shear pressure is 15.8 kPa (glass) and 11.4 kPa (acrylic); 5 Hz bipolar excitation reduces release time from 1.95 s to 0.18 s.",
+      "transition_to_next": "Raises operational reliability and breakdown boundaries analyzed in Section 4.",
+      "anchors": [
+        "SEC-003",
+        "P-0003"
+      ]
+    },
+    {
+      "section_id": "SEC-004",
+      "section_title": "4. Limitations and Future Scope",
+      "argument_role": "Defines humidity reliability envelope, breakdown threshold, and unmeasured fatigue gap.",
+      "summary": "Clamping requires <55% RH; >80% RH with dust induces breakdown >3.8 kV; >10,000-cycle fatigue remains unmeasured.",
+      "transition_to_next": "",
+      "anchors": [
+        "SEC-004",
+        "P-0004"
+      ]
+    }
+  ],
+  "knowledge_units": [
+    {
+      "unit_id": "KU-0001",
+      "unit_type": "method",
+      "canonical_term": "Electroadhesion",
+      "aliases": [
+        "EA"
+      ],
+      "definition_or_claim": "Silent electrostatic clamping using 1.2 mm copper interdigital electrodes in 50 um polyimide film.",
+      "conditions": "23 °C, 40% RH, float glass / cast acrylic",
+      "anchors": [
+        "P-0001",
+        "P-0002"
+      ]
+    },
+    {
+      "unit_id": "KU-0002",
+      "unit_type": "finding",
+      "canonical_term": "Shear adhesion pressure",
+      "aliases": [
+        "shear clamping pressure"
+      ],
+      "definition_or_claim": "Reaches 15.8 kPa on dry glass and 11.4 kPa on cast acrylic at 3.2 kV DC.",
+      "conditions": "3.2 kV DC, 40% RH, n=5 trials",
+      "anchors": [
+        "P-0002",
+        "P-0003"
+      ]
+    },
+    {
+      "unit_id": "KU-0003",
+      "unit_type": "finding",
+      "canonical_term": "Bipolar square-wave release time",
+      "aliases": [
+        "detachment time"
+      ],
+      "definition_or_claim": "Reduces detachment release time from 1.95 s (DC) to 0.18 s at 5 Hz.",
+      "conditions": "5 Hz bipolar square-wave vs constant DC",
+      "anchors": [
+        "P-0003"
+      ]
+    },
+    {
+      "unit_id": "KU-0004",
+      "unit_type": "limitation",
+      "canonical_term": "High-humidity dusty breakdown",
+      "aliases": [
+        "surface breakdown threshold"
+      ],
+      "definition_or_claim": "Surface breakdown occurs above 3.8 kV when humidity exceeds 80% RH with dust.",
+      "conditions": ">80% RH, dusty substrate, >3.8 kV",
+      "anchors": [
+        "P-0004"
+      ]
+    }
+  ]
+}

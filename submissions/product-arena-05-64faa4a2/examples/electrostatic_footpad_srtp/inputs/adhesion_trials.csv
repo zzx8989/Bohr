@@ -1,0 +1,9 @@
+trial_id,substrate,voltage_kv,normal_force_N,shear_force_N,rh_percent,baseline_type
+1,glass,3.0,14.2,11.5,45,passive_silicone_pad
+2,glass,3.0,14.6,11.8,45,passive_silicone_pad
+3,glass,3.0,13.9,11.2,45,passive_silicone_pad
+4,acrylic,3.0,10.8,8.6,45,passive_silicone_pad
+5,acrylic,3.0,11.1,8.9,45,passive_silicone_pad
+6,acrylic,3.0,10.5,8.4,45,passive_silicone_pad
+7,glass,0.0,1.2,0.9,45,unpowered_control
+8,glass,0.0,1.1,0.8,45,unpowered_control

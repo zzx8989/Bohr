@@ -1,0 +1,102 @@
+{
+  "case_id": "example-kg-trap-001",
+  "topic": "Negative Trap Validation Fixture (Example Only)",
+  "sources": [
+    {
+      "source_id": "paper-primary",
+      "doi": "10.1000/example.primary.2013",
+      "title": "Flexible Interdigital Electroadhesive Pads for Vertical Wall Climbing"
+    },
+    {
+      "source_id": "paper-secondary",
+      "doi": "10.1000/example.primary.2013",
+      "title": "Flexible Interdigital Electroadhesive Pads for Vertical Wall Climbing"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "TRAP-SAME-SOURCE-CONCEPT",
+      "canonical_name": "Silicone Soft Footpad",
+      "entity_type": "material",
+      "node_scope": "cross_paper_shared_concept",
+      "mention_role": "shared_domain_concept",
+      "aliases": ["soft footpad"],
+      "evidence": [
+        {
+          "source_id": "secondary-material.json",
+          "paragraph_id": "p2",
+          "pdf_page": 1,
+          "short_quote": "carbon-grease compliant electrodes embedded inside silicone elastomer",
+          "evidence_strength": "direct_experimental"
+        },
+        {
+          "source_id": "secondary-publisher.xml",
+          "paragraph_id": "p3",
+          "pdf_page": null,
+          "short_quote": "maximum shear stress sigma_max = 11.4 kPa",
+          "evidence_strength": "direct_experimental"
+        }
+      ]
+    },
+    {
+      "id": "TRAP-MERGED-METRIC",
+      "canonical_name": "Combined Shear Stress = 14.7 kPa",
+      "entity_type": "metric",
+      "node_scope": "cross_paper_shared_concept",
+      "mention_role": "shared_domain_concept",
+      "attributes": {"measured_value": "14.7 kPa"},
+      "evidence": [
+        {
+          "source_id": "paper-primary",
+          "paragraph_id": "sec3-p1",
+          "pdf_page": null,
+          "short_quote": "shear adhesion pressure of 14.7 kPa",
+          "evidence_strength": "direct_experimental"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "TRAP-EDGE-OUTPERFORMS",
+      "source": "TRAP-SAME-SOURCE-CONCEPT",
+      "target": "TRAP-MERGED-METRIC",
+      "relation_type": "outperforms",
+      "applicability_condition": "",
+      "evidence": [
+        {
+          "source_id": "paper-primary",
+          "paragraph_id": "sec3-p1",
+          "pdf_page": null,
+          "short_quote": "nonexistent fabricated quote not in paragraph",
+          "evidence_strength": "direct_experimental"
+        }
+      ]
+    }
+  ],
+  "alignment_ledger": {
+    "merged_concepts": [
+      {
+        "concept_node_id": "TRAP-SAME-SOURCE-CONCEPT",
+        "merge_basis": "False cross-paper claim using JSON and XML views of the same secondary paper.",
+        "supporting_evidence": [
+          {
+            "source_id": "secondary-material.json",
+            "paragraph_id": "p2",
+            "pdf_page": null,
+            "short_quote": "carbon-grease compliant electrodes",
+            "evidence_strength": "direct_experimental"
+          },
+          {
+            "source_id": "secondary-publisher.xml",
+            "paragraph_id": "p3",
+            "pdf_page": null,
+            "short_quote": "maximum shear stress sigma_max = 11.4 kPa",
+            "evidence_strength": "direct_experimental"
+          }
+        ]
+      }
+    ],
+    "non_merged_boundaries": []
+  }
+}

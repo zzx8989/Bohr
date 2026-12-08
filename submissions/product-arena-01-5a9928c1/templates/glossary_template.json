@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.0",
+  "domain": "general_science",
+  "terms": [
+    {
+      "en": "electroadhesion",
+      "abbr": "EA",
+      "zh_locked": "静电吸附",
+      "allowed_variants": [],
+      "forbidden_zh": ["电粘附", "电黏附"],
+      "require_first_full_zh": true,
+      "locked": true
+    }
+  ]
+}

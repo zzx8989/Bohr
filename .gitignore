@@ -1,0 +1,25 @@
+# Strictly exclude workspace secrets, local challenge bundles, training PDFs, binaries, caches, and session traces
+challenges/
+.antigravity/
+GEMINI.md
+*.pdf
+*.pptx
+*.docx
+*.xlsx
+*.png
+*.jpg
+*.jpeg
+*.zip
+*.tar.gz
+*.pyc
+__pycache__/
+*.jsonl
+*.log
+.env
+.env.*
+*token*
+*secret*
+*credential*
+playground-arm.zip
+scratch/
+tmp/

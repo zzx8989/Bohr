@@ -1,0 +1,14 @@
+{
+  "case_id": "example-kg-two-paper-001",
+  "title": "Flexible Interdigital Electroadhesive Pads for Vertical Wall Climbing",
+  "doi": "10.1000/example.primary.2013",
+  "authors": ["Rui Liu", "Rui Chen", "Hua Shen", "Rong Zhang"],
+  "note": "Example Only: root doi/title/authors belong ONLY to paper-primary and must NOT bleed onto paper-secondary.",
+  "output_contract": {
+    "case_id": "string",
+    "status": "string",
+    "reading_result": "object",
+    "evidence_and_boundaries": "object",
+    "run_status": "object"
+  }
+}

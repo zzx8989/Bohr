@@ -1,0 +1,26 @@
+{
+  "links": [
+    {
+      "claim_id": "C1",
+      "claim_text": "Flexible interdigital electrode electrostatic adhesion generates clamping forces on wall substrates.",
+      "ref_id": "REF-001",
+      "support_verdict": "supported",
+      "rationale": "REF-001 reports flexible interdigital electrodes for wall climbing robots."
+    },
+    {
+      "claim_id": "C2",
+      "claim_text": "Soft wall-climbing robot combining dielectric elastomer actuator achieved 0.75 body length/s.",
+      "ref_id": "REF-003",
+      "support_verdict": "supported",
+      "rationale": "REF-003 (Gu2018) merged preprint+journal entry and reports soft wall-climbing robots."
+    },
+    {
+      "claim_id": "C3",
+      "claim_text": "Ceramic electrostatic chuck design and dielectric interface analysis for high-voltage reliability.",
+      "ref_id": "REF-002",
+      "support_verdict": "supported",
+      "bilingual_bridge": true,
+      "rationale": "REF-002 covers AlN ceramic electrostatic chuck design."
+    }
+  ]
+}

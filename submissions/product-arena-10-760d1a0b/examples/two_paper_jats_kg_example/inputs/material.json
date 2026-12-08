@@ -1,0 +1,17 @@
+{
+  "description": "Combined paragraph index across paper-primary and paper-secondary (view only, not a third paper)",
+  "paragraphs": [
+    {
+      "source_id": "paper-primary",
+      "paragraph_id": "sec1-p1",
+      "section_title": "Introduction",
+      "text": "Electroadhesion (EA) generates normal and shear electrostatic clamping forces on both conductive and insulating vertical walls without mechanical suction noise."
+    },
+    {
+      "source_id": "paper-secondary",
+      "paragraph_id": "p3",
+      "section_title": "Experimental Findings",
+      "text": "Driven by a bipolar square-wave signal at 3.12 kV and 1 Hz on dry acrylic glass wall substrates, the soft footpad yielded a maximum shear stress sigma_max = 11.4 kPa and enabled a crawling speed of 0.75 body length/s."
+    }
+  ]
+}

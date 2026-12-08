@@ -1,0 +1,46 @@
+% Method and Experiments Section Template (with Provenance Comments)
+% Compile-ready with standard packages: booktabs, amsmath, tabularx, listings
+
+\section{Methodology and Experimental Setup}
+\label{sec:method_exp}
+
+\subsection{Method Overview and Stepwise Procedure}
+% Trace each step to EV-xxxx; do not collapse distinct stages into one vague sentence.
+\begin{enumerate}
+  \item \textbf{Stage 1 (Input \& Preparation):} Input: \dots; Operation: \dots; Output: \dots; Criterion: \dots % [EV-xxxx]
+  \item \textbf{Stage 2 (Core Execution):} Input: \dots; Operation: \dots; Output: \dots; Criterion: \dots % [EV-xxxx]
+\end{enumerate}
+
+\subsection{Experimental Setup and Execution Environment}
+\begin{itemize}
+  \item \textbf{Hardware / Test Rig:} \dots % [EV-xxxx]
+  \item \textbf{Software / Firmware:} \dots % [EV-xxxx]
+  \item \textbf{Random Seeds \& Repetitions / Ambient Conditions:} \dots % [EV-xxxx]
+  \item \textbf{Protocol Separation (Train/Calibration vs.\ Validation vs.\ Test):} \dots
+\end{itemize}
+
+\subsection{Parameters and Source Provenance}
+Table~\ref{tab:params_provenance} summarizes all critical parameters aligned with configuration files, scripts, and logs.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Key Parameters and Provenance Mapping}
+  \label{tab:params_provenance}
+  \begin{tabular}{lllll}
+    \toprule
+    Parameter & Value & Unit & Target Component & Source Locator \\
+    \midrule
+    % Replace with grounded entries from evidence_inventory.json
+    \texttt{example\_param} & \texttt{[TBD: GAP-001]} & -- & Stage 1 & Missing in source \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Datasets / Test Specimens and Splits}
+% Specify version/batch, scale/geometry, preprocessing, split ratios, and subset roles.
+
+\subsection{Baselines, Controlled Comparisons, and Metrics}
+% Explicitly verify budget or environmental parity across compared methods/conditions.
+
+\subsection{Reproducibility Checklist and Concrete Limitations}
+% Provide exact commands/BOM and state failure modes under specific physical or distributional boundaries.

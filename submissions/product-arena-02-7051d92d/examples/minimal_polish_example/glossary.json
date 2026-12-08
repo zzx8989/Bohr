@@ -1,0 +1,10 @@
+{
+  "terms": [
+    {
+      "source": "electroadhesion",
+      "abbr": "EA",
+      "locked_term": "electroadhesion",
+      "forbidden_variants": ["electro-adhesion"]
+    }
+  ]
+}

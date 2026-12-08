@@ -1,0 +1,40 @@
+{
+  "schema_version": "1.0",
+  "paper_metadata": {
+    "source_file": "paper.pdf",
+    "title": "Replace with actual paper title",
+    "authors": [],
+    "year": null,
+    "doi": null
+  },
+  "paper_card": {
+    "research_question": {"statement": "...", "verification_status": "machine_verified", "anchors": ["P-0001"]},
+    "data_or_specimens": [{"statement": "...", "verification_status": "machine_verified", "anchors": ["P-0002"]}],
+    "method_and_setup": [{"statement": "...", "verification_status": "machine_verified", "anchors": ["P-0003"]}],
+    "validity_preconditions": [{"precondition": "...", "verification_status": "machine_verified", "anchors": ["P-0004"]}],
+    "key_quantitative_findings": [{"statement": "...", "verification_status": "machine_verified", "anchors": ["P-0005"]}],
+    "concrete_limitations": [{"limitation": "...", "verification_status": "machine_verified", "anchors": ["P-0006"]}],
+    "unreported_items": []
+  },
+  "section_summaries": [
+    {
+      "section_id": "SEC-001",
+      "section_title": "1. Introduction",
+      "argument_role": "Establishes problem gap and research objective",
+      "summary": "...",
+      "transition_to_next": "Leads into Section 2 method design",
+      "anchors": ["SEC-001", "P-0001"]
+    }
+  ],
+  "knowledge_units": [
+    {
+      "unit_id": "KU-0001",
+      "unit_type": "method",
+      "canonical_term": "Electroadhesion",
+      "aliases": ["EA"],
+      "definition_or_claim": "...",
+      "conditions": "...",
+      "anchors": ["P-0001"]
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+# Example rig & electrode configuration (Example Only)
+electrode:
+  pattern: interdigitated_comb
+  electrode_width_mm: 2.0
+  electrode_gap_mm: 1.5
+  dielectric_material: Polyimide_PI
+  dielectric_thickness_um: 50
+  pad_area_cm2: 48.0
+
+power_supply:
+  model: Trek_610E_Example
+  applied_voltage: 3.0 kV
+  frequency_hz: 0
+
+environment:
+  relative_humidity: 45 %
+  temperature: 23.0 °C
+
+protocol:
+  preload_duration_s: 5
+  pull_speed_mm_s: 1.0
+  repeat_trials_per_condition: 5

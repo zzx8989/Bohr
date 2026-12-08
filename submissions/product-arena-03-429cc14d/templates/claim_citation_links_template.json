@@ -1,0 +1,11 @@
+{
+  "links": [
+    {
+      "claim_id": "CLAIM-01",
+      "claim_text": "Electroadhesive pads can achieve over 14 kPa shear pressure on dry concrete.",
+      "ref_id": "REF-001",
+      "support_verdict": "supported",
+      "rationale": "Matches experimental section of REF-001."
+    }
+  ]
+}

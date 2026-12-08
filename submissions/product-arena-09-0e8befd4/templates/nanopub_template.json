@@ -1,0 +1,130 @@
+{
+  "schema_version": "1.0.0",
+  "example_only": true,
+  "template_notice": "TEMPLATE ONLY - Replace placeholder values with real passage-grounded extractions at runtime.",
+  "base_namespace": "https://purl.org/nanopub/temp/bohr-np/",
+  "source_document": {
+    "source_id": "doi:10.0000/replace-with-real-id-or-filename",
+    "doi": null,
+    "title": "Replace with Actual Paper Title from Source Material",
+    "authors": [
+      "First Author",
+      "Second Author"
+    ],
+    "year": 2024,
+    "venue_or_journal": "Journal or Venue Name (or null if unreported)",
+    "version": "published-v1",
+    "source_file": "paper.pdf",
+    "source_format": "pdf"
+  },
+  "nanopublications": [
+    {
+      "np_id": "NP-0001",
+      "uri": "https://purl.org/nanopub/temp/bohr-np/NP-0001",
+      "head": {
+        "np_uri": "https://purl.org/nanopub/temp/bohr-np/NP-0001",
+        "assertion_graph": "#assertion",
+        "provenance_graph": "#provenance",
+        "pubinfo_graph": "#pubinfo"
+      },
+      "assertion": {
+        "assertion_id": "NP-0001-A1",
+        "statement": "Single verifiable scientific assertion preserving scope and quantitative value.",
+        "epistemic_status": "asserted",
+        "subject": {
+          "label": "Explicit Subject Entity",
+          "entity_type": "system_or_device",
+          "identifier": "local:subject-entity"
+        },
+        "predicate": {
+          "id": "achieves_metric",
+          "uri": "https://purl.org/nanopub/vocab/scipred#achievesMetric",
+          "polarity": "positive",
+          "direction": "forward",
+          "surface_form": "achieves"
+        },
+        "object": {
+          "label": "Target Metric or Object Entity",
+          "entity_type": "performance_metric",
+          "identifier": "local:target-metric",
+          "quantification": {
+            "operator": "=",
+            "value": 0.0,
+            "min_value": null,
+            "max_value": null,
+            "unit": "unit_symbol",
+            "raw_text": "0.0 unit_symbol"
+          }
+        },
+        "conditions_and_scope": {
+          "scope_type": "conditional",
+          "conditions": [
+            "Explicit experimental condition 1",
+            "Explicit sample or environment constraint 2"
+          ],
+          "material_or_domain": "Target material or study domain",
+          "limitations": "Applicable regime or boundary condition stated in text"
+        }
+      },
+      "provenance": {
+        "evidence_type": "direct_evidence",
+        "confidence": "high",
+        "confidence_score": 0.95,
+        "confidence_rationale": "Direct quantitative measurement stated verbatim in PAS-0001.",
+        "extraction_method": "passage_grounded_atomic_decomposition",
+        "evidence_bindings": [
+          {
+            "evidence_id": "EV-0001",
+            "passage_id": "PAS-0001",
+            "sentence_ids": [
+              "PAS-0001.S1"
+            ],
+            "evidence_quote": "Exact verbatim minimum sufficient substring copied from source_passages.json.",
+            "locator": {
+              "source_file": "paper.pdf",
+              "locator_type": "pdf_page_paragraph",
+              "pdf_page": 1,
+              "printed_page": "1",
+              "section": "Section Heading",
+              "paragraph_index": 1,
+              "figure_or_table": null
+            },
+            "supports_aspect": "full_assertion"
+          }
+        ],
+        "attributed_source": {
+          "source_id": "doi:10.0000/replace-with-real-id-or-filename",
+          "doi": null,
+          "title": "Replace with Actual Paper Title from Source Material",
+          "authors": [
+            "First Author",
+            "Second Author"
+          ],
+          "year": 2024,
+          "version": "published-v1",
+          "cited_work_reference": null
+        }
+      },
+      "pubinfo": {
+        "created_at": "2026-12-08T00:00:00Z",
+        "creator": "nanopublication-builder",
+        "skill_version": "1.0.0",
+        "license": "CC-BY-4.0",
+        "supersedes": null,
+        "review_status": "verified"
+      }
+    }
+  ],
+  "unresolved_or_rejected_claims": [
+    {
+      "item_id": "UNRES-0001",
+      "topic_or_question": "Metric or sub-question requested by task but absent in source material",
+      "status": "unreported_in_source",
+      "reason": "Checked Sections 1-5 and Table 1; parameter is not reported in text layer.",
+      "checked_passage_ids": [
+        "PAS-0001"
+      ],
+      "manual_takeover_hint": "Inspect supplementary material or original raw figure if external data exists."
+    }
+  ]
+}

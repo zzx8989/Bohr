@@ -1,0 +1,85 @@
+{
+  "schema_version": "1.0.0",
+  "example_only": true,
+  "base_namespace": "https://purl.org/nanopub/temp/bohr-np/",
+  "source_document": {
+    "source_id": "doi:10.1000/example.nanopub.2025",
+    "doi": "10.1000/example.nanopub.2025",
+    "title": "Compliant Interdigital Electroadhesive Footpads for Wall-Climbing Robots (Example Only Excerpt)",
+    "authors": [
+      "Alice Chen",
+      "Bob Li",
+      "Carol Zhang"
+    ],
+    "year": 2025,
+    "venue_or_journal": "Example Robotics Letters",
+    "version": "source-v1",
+    "source_file": "source_paper_excerpt.md",
+    "source_format": "markdown"
+  },
+  "nanopublications": [
+    {
+      "np_id": "NP-TRAP-1",
+      "uri": "https://purl.org/nanopub/temp/bohr-np/NP-TRAP-1",
+      "head": {
+        "np_uri": "https://purl.org/nanopub/temp/bohr-np/NP-TRAP-1",
+        "assertion_graph": "#assertion",
+        "provenance_graph": "#provenance",
+        "pubinfo_graph": "#pubinfo"
+      },
+      "assertion": {
+        "assertion_id": "NP-TRAP-1-A1",
+        "statement": "It always guarantees 99.9 kPa adhesion everywhere. Furthermore it solves all climbing issues.",
+        "epistemic_status": "asserted",
+        "subject": {
+          "label": "It",
+          "entity_type": "system_or_device"
+        },
+        "predicate": {
+          "id": "always_guarantees",
+          "polarity": "positive",
+          "direction": "forward"
+        },
+        "object": {
+          "label": "99.9 kPa adhesion",
+          "entity_type": "performance_metric",
+          "quantification": {
+            "operator": "=",
+            "value": 99.9,
+            "unit": "kPa"
+          }
+        },
+        "conditions_and_scope": {
+          "scope_type": "conditional",
+          "conditions": [],
+          "material_or_domain": ""
+        }
+      },
+      "provenance": {
+        "evidence_type": "direct_evidence",
+        "confidence": "high",
+        "confidence_rationale": "short",
+        "evidence_bindings": [
+          {
+            "evidence_id": "EV-TRAP",
+            "passage_id": "PAS-0004",
+            "evidence_quote": "This fabricated quote does not exist anywhere in the paper.",
+            "locator": {
+              "source_file": "source_paper_excerpt.md",
+              "pdf_page": 99
+            }
+          }
+        ],
+        "attributed_source": {
+          "source_id": "doi:10.1000/example.nanopub.2025",
+          "title": "Compliant Interdigital Electroadhesive Footpads for Wall-Climbing Robots (Example Only Excerpt)",
+          "version": "source-v1"
+        }
+      },
+      "pubinfo": {
+        "created_at": "2026-12-08T00:00:00Z",
+        "creator": "trap-test"
+      }
+    }
+  ]
+}

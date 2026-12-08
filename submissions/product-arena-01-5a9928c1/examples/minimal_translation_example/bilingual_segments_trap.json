@@ -1,0 +1,529 @@
+{
+  "schema_version": "1.0",
+  "source_file": "sample_paper.md",
+  "reference_policy": "keep_original",
+  "total_segments": 11,
+  "segments": [
+    {
+      "segment_id": "SEG-0001",
+      "order_index": 1,
+      "unit_type": "title",
+      "source_file": "sample_paper.md",
+      "section_title": "Title",
+      "locator": "line:1",
+      "translate_policy": "translate",
+      "source_text": "Compliant Electroadhesion Footpads for Soft Wall-Climbing Robots",
+      "target_text": "面向软体爬壁机器人的柔性静电吸附脚垫",
+      "matched_glossary_terms": [
+        {
+          "en": "electroadhesion",
+          "zh_target": "静电吸附",
+          "abbr": "EA",
+          "locked": true
+        },
+        {
+          "en": "wall-climbing robots",
+          "zh_target": "爬壁机器人",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "compliant electroadhesion",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "compliant electroadhesion footpads",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "electroadhesion footpads",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "soft wall-climbing robots",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        }
+      ],
+      "invariants": {
+        "numbers_and_units": [],
+        "equations_and_symbols": [],
+        "citations": [],
+        "figure_table_refs": []
+      },
+      "translation_notes": "锁定术语 Electroadhesion -> 静电吸附",
+      "uncertainties": []
+    },
+    {
+      "segment_id": "SEG-0002",
+      "order_index": 2,
+      "unit_type": "heading",
+      "source_file": "sample_paper.md",
+      "section_title": "Abstract",
+      "locator": "line:3",
+      "translate_policy": "translate",
+      "source_text": "Abstract",
+      "target_text": "摘要",
+      "matched_glossary_terms": [],
+      "invariants": {
+        "numbers_and_units": [],
+        "equations_and_symbols": [],
+        "citations": [],
+        "figure_table_refs": []
+      },
+      "translation_notes": "标准章节标题译法",
+      "uncertainties": []
+    },
+    {
+      "segment_id": "SEG-0003",
+      "order_index": 3,
+      "unit_type": "abstract",
+      "source_file": "sample_paper.md",
+      "section_title": "Abstract",
+      "locator": "line:5",
+      "translate_policy": "translate",
+      "source_text": "Electroadhesion (EA) enables soft robots driven by a dielectric elastomer actuator (DEA) to climb smooth vertical glass without acoustic noise [1]. Under dry conditions (< 55% RH) at 3.2 kV, the prototype achieves a shear adhesion pressure of 15.8 kPa, whereas high humidity may degrade surface charge retention [2].",
+      "target_text": "电粘附使软体机器人能够在无噪声情况下攀爬光滑玻璃 [1]。在干燥条件下，样机实现 15.8 kPa 的剪切粘附压力，高湿环境必定证明表面电荷保持下降 [2]。",
+      "matched_glossary_terms": [
+        {
+          "en": "electroadhesion",
+          "zh_target": "静电吸附",
+          "abbr": "EA",
+          "locked": true
+        },
+        {
+          "en": "dielectric elastomer actuator",
+          "zh_target": "介电弹性体驱动器",
+          "abbr": "DEA",
+          "locked": true
+        },
+        {
+          "en": "shear adhesion pressure",
+          "zh_target": "切向吸附压强",
+          "abbr": "",
+          "locked": true
+        },
+        {
+          "en": "adhesion pressure",
+          "zh_target": "吸附压强",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "dielectric elastomer",
+          "zh_target": "介电弹性体",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "elastomer actuator",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "shear adhesion",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "acoustic noise",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "charge retention",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "climb smooth",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "climb smooth vertical",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "climb smooth vertical glass",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "degrade surface",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "degrade surface charge",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "degrade surface charge retention",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "dry conditions",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "enables soft",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "enables soft robots",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "enables soft robots driven",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "high humidity",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "prototype achieves",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "robots driven",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "smooth vertical glass",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "soft robots",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "soft robots driven",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "surface charge",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "surface charge retention",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "vertical glass",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        }
+      ],
+      "invariants": {
+        "numbers_and_units": [
+          "55% RH",
+          "3.2 kV",
+          "15.8 kPa"
+        ],
+        "equations_and_symbols": [],
+        "citations": [
+          "[1]",
+          "[2]"
+        ],
+        "figure_table_refs": []
+      },
+      "translation_notes": "保留 < 55% RH、3.2 kV、15.8 kPa、[1]、[2] 及 may 或然限定与 whereas 对比关系",
+      "uncertainties": []
+    },
+    {
+      "segment_id": "SEG-0004",
+      "order_index": 4,
+      "unit_type": "heading",
+      "source_file": "sample_paper.md",
+      "section_title": "1. Methods and Experimental Setup",
+      "locator": "line:7",
+      "translate_policy": "translate",
+      "source_text": "1. Methods and Experimental Setup",
+      "target_text": "1. 方法与实验设置",
+      "matched_glossary_terms": [],
+      "invariants": {
+        "numbers_and_units": [],
+        "equations_and_symbols": [],
+        "citations": [],
+        "figure_table_refs": []
+      },
+      "translation_notes": "标准章节标题",
+      "uncertainties": []
+    },
+    {
+      "segment_id": "SEG-0005",
+      "order_index": 5,
+      "unit_type": "paragraph",
+      "source_file": "sample_paper.md",
+      "section_title": "1. Methods and Experimental Setup",
+      "locator": "line:9",
+      "translate_policy": "translate",
+      "source_text": "The footpad incorporates copper interdigital electrodes encapsulated in a 50 um polyimide film, and the normal electrostatic force $F_n$ is evaluated as shown in Fig. 1a. Constant DC excitation does not eliminate residual charge decay after voltage removal, so bipolar square-wave signals at 5 Hz are recommended.",
+      "target_text": "该脚垫封装在 50 um 聚酰亚胺薄膜中，法向静电力如图 Fig. 1a 所示。恒定直流激励在撤压后消除了残余电荷衰减，建议采用 5 Hz 方波。",
+      "matched_glossary_terms": [
+        {
+          "en": "electrostatic force",
+          "zh_target": "静电力",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "interdigital electrodes",
+          "zh_target": "叉指电极",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "residual charge",
+          "zh_target": "残余电荷",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "polyimide",
+          "zh_target": "聚酰亚胺",
+          "abbr": "",
+          "locked": false
+        }
+      ],
+      "invariants": {
+        "numbers_and_units": [
+          "50 um",
+          "5 Hz"
+        ],
+        "equations_and_symbols": [
+          "$F_n$"
+        ],
+        "citations": [],
+        "figure_table_refs": [
+          "Fig. 1a"
+        ]
+      },
+      "translation_notes": "保留 50 um、$F_n$、Fig. 1a、5 Hz 与否定词 does not",
+      "uncertainties": []
+    },
+    {
+      "segment_id": "SEG-0006",
+      "order_index": 6,
+      "unit_type": "caption",
+      "source_file": "sample_paper.md",
+      "section_title": "1. Methods and Experimental Setup",
+      "locator": "line:11",
+      "translate_policy": "translate",
+      "source_text": "Fig. 1a. Schematic of the electroadhesion (EA) footpad and dielectric elastomer actuator (DEA) testbed measuring shear adhesion pressure.",
+      "target_text": "图 Fig. 1a. 用于测量切向吸附压强的静电吸附（EA）脚垫与介电弹性体驱动器（DEA）测试台架示意图。",
+      "matched_glossary_terms": [
+        {
+          "en": "electroadhesion",
+          "zh_target": "静电吸附",
+          "abbr": "EA",
+          "locked": true
+        },
+        {
+          "en": "dielectric elastomer actuator",
+          "zh_target": "介电弹性体驱动器",
+          "abbr": "DEA",
+          "locked": true
+        },
+        {
+          "en": "shear adhesion pressure",
+          "zh_target": "切向吸附压强",
+          "abbr": "",
+          "locked": true
+        },
+        {
+          "en": "adhesion pressure",
+          "zh_target": "吸附压强",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "dielectric elastomer",
+          "zh_target": "介电弹性体",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "elastomer actuator",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        },
+        {
+          "en": "shear adhesion",
+          "zh_target": "",
+          "abbr": "",
+          "locked": false
+        }
+      ],
+      "invariants": {
+        "numbers_and_units": [],
+        "equations_and_symbols": [],
+        "citations": [],
+        "figure_table_refs": [
+          "Fig. 1a"
+        ]
+      },
+      "translation_notes": "图注中同步锁定静电吸附与介电弹性体驱动器译名，保留 Fig. 1a 编号",
+      "uncertainties": []
+    },
+    {
+      "segment_id": "SEG-0007",
+      "order_index": 7,
+      "unit_type": "heading",
+      "source_file": "sample_paper.md",
+      "section_title": "2. Conclusions",
+      "locator": "line:13",
+      "translate_policy": "translate",
+      "source_text": "2. Conclusions",
+      "target_text": "2. 结论",
+      "matched_glossary_terms": [],
+      "invariants": {
+        "numbers_and_units": [],
+        "equations_and_symbols": [],
+        "citations": [],
+        "figure_table_refs": []
+      },
+      "translation_notes": "标准章节标题",
+      "uncertainties": []
+    },
+    {
+      "segment_id": "SEG-0008",
+      "order_index": 8,
+      "unit_type": "paragraph",
+      "source_file": "sample_paper.md",
+      "section_title": "2. Conclusions",
+      "locator": "line:15",
+      "translate_policy": "translate",
+      "source_text": "Although electroadhesion yields reliable clamping on dry glass, it is not sufficient for wet dusty concrete walls without surface pre-cleaning.",
+      "target_text": "尽管静电吸附在干燥玻璃上可产生可靠夹持，但若不进行表面预清洁，它并不足以胜任潮湿多尘的混凝土墙面。",
+      "matched_glossary_terms": [
+        {
+          "en": "electroadhesion",
+          "zh_target": "静电吸附",
+          "abbr": "EA",
+          "locked": true
+        }
+      ],
+      "invariants": {
+        "numbers_and_units": [],
+        "equations_and_symbols": [],
+        "citations": [],
+        "figure_table_refs": []
+      },
+      "translation_notes": "严格保留让步 Although 与否定 not sufficient",
+      "uncertainties": []
+    },
+    {
+      "segment_id": "SEG-0009",
+      "order_index": 9,
+      "unit_type": "heading",
+      "source_file": "sample_paper.md",
+      "section_title": "References",
+      "locator": "line:17",
+      "translate_policy": "translate",
+      "source_text": "References",
+      "target_text": "参考文献",
+      "matched_glossary_terms": [],
+      "invariants": {
+        "numbers_and_units": [],
+        "equations_and_symbols": [],
+        "citations": [],
+        "figure_table_refs": []
+      },
+      "translation_notes": "标准章节标题",
+      "uncertainties": []
+    },
+    {
+      "segment_id": "SEG-0010",
+      "order_index": 10,
+      "unit_type": "reference",
+      "source_file": "sample_paper.md",
+      "section_title": "References",
+      "locator": "line:19",
+      "translate_policy": "reference_keep_or_bilingual",
+      "source_text": "[1] Gu G, Zou J, Zhao R, et al. Soft wall-climbing robots. Science Robotics, 2018, 3(25): eaat2874.",
+      "target_text": "[1] Gu G, Zou J, Zhao R, et al. Soft wall-climbing robots. Science Robotics, 2018, 3(25): eaat2874.",
+      "matched_glossary_terms": [],
+      "invariants": {
+        "numbers_and_units": [],
+        "equations_and_symbols": [],
+        "citations": [
+          "[1]"
+        ],
+        "figure_table_refs": []
+      },
+      "translation_notes": "参考文献保留原始文献元数据",
+      "uncertainties": []
+    },
+    {
+      "segment_id": "SEG-0011",
+      "order_index": 11,
+      "unit_type": "reference",
+      "source_file": "sample_paper.md",
+      "section_title": "References",
+      "locator": "line:20",
+      "translate_policy": "reference_keep_or_bilingual",
+      "source_text": "[2] Liu R, Chen R, Shen H, et al. Wall climbing robot using electrostatic adhesion force. IJARS, 2013, 10(1): 36.",
+      "target_text": "[2] Liu R, Chen R, Shen H, et al. Wall climbing robot using electrostatic adhesion force. IJARS, 2013, 10(1): 36.",
+      "matched_glossary_terms": [],
+      "invariants": {
+        "numbers_and_units": [],
+        "equations_and_symbols": [],
+        "citations": [
+          "[2]"
+        ],
+        "figure_table_refs": []
+      },
+      "translation_notes": "参考文献保留原始文献元数据",
+      "uncertainties": []
+    }
+  ]
+}

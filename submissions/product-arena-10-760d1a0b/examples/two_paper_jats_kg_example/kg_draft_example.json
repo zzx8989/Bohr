@@ -1,0 +1,413 @@
+{
+  "case_id": "example-kg-two-paper-001",
+  "topic": "Electroadhesive Wall-Climbing Mechanisms Across Rigid-Flex and Soft Robot Designs (Example Only)",
+  "sources": [
+    {
+      "source_id": "paper-primary",
+      "doi": "10.1000/example.primary.2013",
+      "title": "Flexible Interdigital Electroadhesive Pads for Vertical Wall Climbing"
+    },
+    {
+      "source_id": "paper-secondary",
+      "doi": "10.1000/example.secondary.2018",
+      "title": "Soft Wall-Climbing Robot Combining Dielectric Elastomer Actuator and Electrostatic Adhesion"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "CONCEPT-EA",
+      "canonical_name": "Electroadhesion",
+      "entity_type": "method",
+      "node_scope": "cross_paper_shared_concept",
+      "mention_role": "shared_domain_concept",
+      "aliases": ["electroadhesion", "EA", "electrostatic adhesion"],
+      "description": "Electrostatic wall clamping mechanism using patterned electrodes across conductive and insulating substrates.",
+      "attributes": {},
+      "evidence": [
+        {
+          "source_id": "paper-primary",
+          "paragraph_id": "sec1-p1",
+          "pdf_page": null,
+          "short_quote": "Electroadhesion (EA) generates normal and shear electrostatic clamping forces on both conductive and insulating vertical walls",
+          "evidence_strength": "author_interpretation"
+        },
+        {
+          "source_id": "paper-secondary",
+          "paragraph_id": "p1",
+          "pdf_page": null,
+          "short_quote": "Soft wall-climbing robots integrate electrostatic adhesion (electroadhesion) feet",
+          "evidence_strength": "author_interpretation"
+        }
+      ]
+    },
+    {
+      "id": "NODE-P1-PAD",
+      "canonical_name": "Copper-Clad Kapton Interdigital Pad (Paper 1)",
+      "entity_type": "material",
+      "node_scope": "paper_specific_instance",
+      "mention_role": "author_primary_work",
+      "aliases": ["copper-clad Kapton interdigital electroadhesive pad"],
+      "description": "Rigid-flex copper-clad Kapton pad with 1.5 mm electrode width/spacing and 50 um polyimide encapsulation.",
+      "attributes": {"thickness": "50 um", "electrode_width": "1.5 mm"},
+      "evidence": [
+        {
+          "source_id": "paper-primary",
+          "paragraph_id": "sec2-p1",
+          "pdf_page": null,
+          "short_quote": "rigid-flex copper-clad Kapton interdigital electroadhesive pad with electrode width 1.5 mm, spacing 1.5 mm, and polyimide encapsulation thickness 50 um",
+          "evidence_strength": "direct_experimental"
+        }
+      ]
+    },
+    {
+      "id": "NODE-P1-COND",
+      "canonical_name": "DC 3.5 kV on Dry Concrete Wall (Paper 1)",
+      "entity_type": "condition",
+      "node_scope": "paper_specific_instance",
+      "mention_role": "author_primary_work",
+      "aliases": ["DC 3.5 kV dry concrete"],
+      "description": "DC excitation at 3.5 kV tested on dry concrete wall substrates.",
+      "attributes": {"voltage": "3.5 kV", "substrate": "dry concrete wall"},
+      "evidence": [
+        {
+          "source_id": "paper-primary",
+          "paragraph_id": "sec3-p1",
+          "pdf_page": null,
+          "short_quote": "Under DC excitation at 3.5 kV on dry concrete wall substrates",
+          "evidence_strength": "direct_experimental"
+        }
+      ]
+    },
+    {
+      "id": "NODE-P1-SHEAR",
+      "canonical_name": "Shear Adhesion Pressure = 14.7 kPa (Paper 1)",
+      "entity_type": "metric",
+      "node_scope": "paper_specific_instance",
+      "mention_role": "author_primary_work",
+      "aliases": ["14.7 kPa shear adhesion pressure"],
+      "description": "Measured shear adhesion pressure of copper-Kapton pad on dry concrete at DC 3.5 kV.",
+      "attributes": {"measured_value": "14.7 kPa"},
+      "evidence": [
+        {
+          "source_id": "paper-primary",
+          "paragraph_id": "sec3-p1",
+          "pdf_page": null,
+          "short_quote": "achieved a shear adhesion pressure of 14.7 kPa and normal adhesion pressure of 2.1 kPa",
+          "evidence_strength": "direct_experimental"
+        }
+      ]
+    },
+    {
+      "id": "NODE-P1-BREAKDOWN",
+      "canonical_name": "Dielectric Breakdown Above 4.0 kV Along Humid Dust (Paper 1)",
+      "entity_type": "finding",
+      "node_scope": "paper_specific_instance",
+      "mention_role": "author_primary_work",
+      "aliases": ["dielectric breakdown above 4.0 kV"],
+      "description": "Voltage upper bound finding for the copper-Kapton pad.",
+      "attributes": {"voltage": ">4.0 kV"},
+      "evidence": [
+        {
+          "source_id": "paper-primary",
+          "paragraph_id": "sec3-p2",
+          "pdf_page": null,
+          "short_quote": "raising DC excitation above 4.0 kV caused localized dielectric breakdown along humid dust channels",
+          "evidence_strength": "direct_experimental"
+        }
+      ]
+    },
+    {
+      "id": "NODE-P1-VACUUM",
+      "canonical_name": "Prior Vacuum-Based Climbing Mechanisms (Prahlad et al., 2008)",
+      "entity_type": "method",
+      "node_scope": "paper_specific_instance",
+      "mention_role": "cited_work_mention",
+      "aliases": ["vacuum-based climbing mechanisms"],
+      "description": "Cited background mechanism suffering rapid leakage on porous masonry substrates.",
+      "attributes": {},
+      "evidence": [
+        {
+          "source_id": "paper-primary",
+          "paragraph_id": "sec1-p2",
+          "pdf_page": null,
+          "short_quote": "Prior vacuum-based climbing mechanisms reviewed by Prahlad et al. (2008) suffered rapid leakage on porous masonry substrates.",
+          "evidence_strength": "background_citation"
+        }
+      ]
+    },
+    {
+      "id": "NODE-P2-PAD",
+      "canonical_name": "Carbon-Grease Ecoflex 00-30 Soft Footpad (Paper 2)",
+      "entity_type": "material",
+      "node_scope": "paper_specific_instance",
+      "mention_role": "author_primary_work",
+      "aliases": ["soft electroadhesive footpad", "Ecoflex 00-30 footpad"],
+      "description": "Compliant carbon-grease electrodes embedded in 450 um Ecoflex 00-30 silicone elastomer.",
+      "attributes": {"thickness": "450 um"},
+      "evidence": [
+        {
+          "source_id": "paper-secondary",
+          "paragraph_id": "p2",
+          "pdf_page": null,
+          "short_quote": "carbon-grease compliant electrodes embedded inside silicone elastomer (Ecoflex 00-30, total thickness 450 um)",
+          "evidence_strength": "direct_experimental"
+        }
+      ]
+    },
+    {
+      "id": "NODE-P2-COND",
+      "canonical_name": "Bipolar Square-Wave 3.12 kV 1 Hz on Dry Acrylic Glass (Paper 2)",
+      "entity_type": "condition",
+      "node_scope": "paper_specific_instance",
+      "mention_role": "author_primary_work",
+      "aliases": ["3.12 kV 1 Hz dry acrylic glass"],
+      "description": "Bipolar square-wave excitation at 3.12 kV and 1 Hz tested on dry acrylic glass wall substrates.",
+      "attributes": {"voltage": "3.12 kV", "frequency": "1 Hz", "substrate": "dry acrylic glass"},
+      "evidence": [
+        {
+          "source_id": "paper-secondary",
+          "paragraph_id": "p3",
+          "pdf_page": null,
+          "short_quote": "Driven by a bipolar square-wave signal at 3.12 kV and 1 Hz on dry acrylic glass wall substrates",
+          "evidence_strength": "direct_experimental"
+        }
+      ]
+    },
+    {
+      "id": "NODE-P2-SHEAR",
+      "canonical_name": "Maximum Shear Stress sigma_max = 11.4 kPa (Paper 2)",
+      "entity_type": "metric",
+      "node_scope": "paper_specific_instance",
+      "mention_role": "author_primary_work",
+      "aliases": ["sigma_max = 11.4 kPa"],
+      "description": "Measured maximum shear stress of the soft footpad on dry acrylic glass.",
+      "attributes": {"measured_value": "11.4 kPa"},
+      "evidence": [
+        {
+          "source_id": "paper-secondary",
+          "paragraph_id": "p3",
+          "pdf_page": null,
+          "short_quote": "yielded a maximum shear stress sigma_max = 11.4 kPa and enabled a crawling speed of 0.75 body length/s",
+          "evidence_strength": "direct_experimental"
+        }
+      ]
+    },
+    {
+      "id": "NODE-P2-FINDING",
+      "canonical_name": "Bipolar Excitation Mitigates Residual Charge Decay (Paper 2)",
+      "entity_type": "finding",
+      "node_scope": "paper_specific_instance",
+      "mention_role": "author_primary_work",
+      "aliases": ["mitigated residual charge decay"],
+      "description": "Bipolar square-wave signal reduces residual charge decay relative to DC excitation.",
+      "attributes": {},
+      "evidence": [
+        {
+          "source_id": "paper-secondary",
+          "paragraph_id": "p4",
+          "pdf_page": null,
+          "short_quote": "Bipolar square-wave excitation mitigated residual charge decay relative to DC excitation",
+          "evidence_strength": "author_interpretation"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "EDGE-001",
+      "source": "NODE-P1-PAD",
+      "target": "CONCEPT-EA",
+      "relation_type": "instance_of",
+      "applicability_condition": "Paper-primary rigid-flex copper-Kapton implementation",
+      "evidence": [
+        {
+          "source_id": "paper-primary",
+          "paragraph_id": "sec2-p1",
+          "pdf_page": null,
+          "short_quote": "copper-clad Kapton interdigital electroadhesive pad",
+          "evidence_strength": "direct_experimental"
+        }
+      ]
+    },
+    {
+      "id": "EDGE-002",
+      "source": "NODE-P2-PAD",
+      "target": "CONCEPT-EA",
+      "relation_type": "instance_of",
+      "applicability_condition": "Paper-secondary compliant carbon-grease silicone footpad implementation",
+      "evidence": [
+        {
+          "source_id": "paper-secondary",
+          "paragraph_id": "p2",
+          "pdf_page": null,
+          "short_quote": "soft electroadhesive footpad uses carbon-grease compliant electrodes embedded inside silicone elastomer",
+          "evidence_strength": "direct_experimental"
+        }
+      ]
+    },
+    {
+      "id": "EDGE-003",
+      "source": "NODE-P1-PAD",
+      "target": "NODE-P1-SHEAR",
+      "relation_type": "has_metric",
+      "applicability_condition": "DC 3.5 kV on dry concrete wall substrates",
+      "evidence": [
+        {
+          "source_id": "paper-primary",
+          "paragraph_id": "sec3-p1",
+          "pdf_page": null,
+          "short_quote": "Under DC excitation at 3.5 kV on dry concrete wall substrates, the copper-Kapton pad achieved a shear adhesion pressure of 14.7 kPa",
+          "evidence_strength": "direct_experimental"
+        }
+      ]
+    },
+    {
+      "id": "EDGE-004",
+      "source": "NODE-P1-SHEAR",
+      "target": "NODE-P1-COND",
+      "relation_type": "requires_condition",
+      "applicability_condition": "DC excitation at 3.5 kV on dry concrete wall",
+      "evidence": [
+        {
+          "source_id": "paper-primary",
+          "paragraph_id": "sec3-p1",
+          "pdf_page": null,
+          "short_quote": "Under DC excitation at 3.5 kV on dry concrete wall substrates",
+          "evidence_strength": "direct_experimental"
+        }
+      ]
+    },
+    {
+      "id": "EDGE-005",
+      "source": "NODE-P1-PAD",
+      "target": "NODE-P1-BREAKDOWN",
+      "relation_type": "reports_finding",
+      "applicability_condition": "DC excitation > 4.0 kV along humid dust channels",
+      "evidence": [
+        {
+          "source_id": "paper-primary",
+          "paragraph_id": "sec3-p2",
+          "pdf_page": null,
+          "short_quote": "raising DC excitation above 4.0 kV caused localized dielectric breakdown along humid dust channels",
+          "evidence_strength": "direct_experimental"
+        }
+      ]
+    },
+    {
+      "id": "EDGE-006",
+      "source": "NODE-P2-PAD",
+      "target": "NODE-P2-SHEAR",
+      "relation_type": "has_metric",
+      "applicability_condition": "Bipolar square-wave 3.12 kV at 1 Hz on dry acrylic glass wall",
+      "evidence": [
+        {
+          "source_id": "paper-secondary",
+          "paragraph_id": "p3",
+          "pdf_page": null,
+          "short_quote": "the soft footpad yielded a maximum shear stress sigma_max = 11.4 kPa",
+          "evidence_strength": "direct_experimental"
+        }
+      ]
+    },
+    {
+      "id": "EDGE-007",
+      "source": "NODE-P2-SHEAR",
+      "target": "NODE-P2-COND",
+      "relation_type": "requires_condition",
+      "applicability_condition": "Bipolar square-wave 3.12 kV, 1 Hz, dry acrylic glass",
+      "evidence": [
+        {
+          "source_id": "paper-secondary",
+          "paragraph_id": "p3",
+          "pdf_page": null,
+          "short_quote": "Driven by a bipolar square-wave signal at 3.12 kV and 1 Hz on dry acrylic glass wall substrates",
+          "evidence_strength": "direct_experimental"
+        }
+      ]
+    },
+    {
+      "id": "EDGE-008",
+      "source": "NODE-P2-PAD",
+      "target": "NODE-P2-FINDING",
+      "relation_type": "reports_finding",
+      "applicability_condition": "Bipolar square-wave excitation vs DC excitation",
+      "evidence": [
+        {
+          "source_id": "paper-secondary",
+          "paragraph_id": "p4",
+          "pdf_page": null,
+          "short_quote": "Bipolar square-wave excitation mitigated residual charge decay relative to DC excitation",
+          "evidence_strength": "author_interpretation"
+        }
+      ]
+    }
+  ],
+  "alignment_ledger": {
+    "merged_concepts": [
+      {
+        "concept_node_id": "CONCEPT-EA",
+        "merged_surface_forms": ["electroadhesion", "EA", "electrostatic adhesion"],
+        "merge_basis": "Both papers define the same physical electrostatic clamping principle across vertical wall substrates.",
+        "supporting_evidence": [
+          {
+            "source_id": "paper-primary",
+            "paragraph_id": "sec1-p1",
+            "pdf_page": null,
+            "short_quote": "Electroadhesion (EA) generates normal and shear electrostatic clamping forces",
+            "evidence_strength": "author_interpretation"
+          },
+          {
+            "source_id": "paper-secondary",
+            "paragraph_id": "p1",
+            "pdf_page": null,
+            "short_quote": "integrate electrostatic adhesion (electroadhesion) feet",
+            "evidence_strength": "author_interpretation"
+          }
+        ]
+      }
+    ],
+    "non_merged_boundaries": [
+      {
+        "boundary_id": "BND-001",
+        "candidate_term": "electroadhesive pad / footpad",
+        "kept_separate_node_ids": ["NODE-P1-PAD", "NODE-P2-PAD"],
+        "non_merge_reason": "different_sample_or_condition",
+        "comparison_dimension": "Electrode material, dielectric thickness, and mechanical compliance",
+        "boundary_explanation": "paper-primary uses rigid-flex copper-clad Kapton (50 um polyimide), whereas paper-secondary uses compliant carbon-grease in Ecoflex 00-30 silicone (450 um). Shared mechanism does not imply identical physical samples."
+      },
+      {
+        "boundary_id": "BND-002",
+        "candidate_term": "shear adhesion pressure / stress",
+        "kept_separate_node_ids": ["NODE-P1-SHEAR", "NODE-P2-SHEAR"],
+        "non_merge_reason": "different_sample_or_condition",
+        "comparison_dimension": "Excitation waveform, voltage, and wall substrate",
+        "boundary_explanation": "14.7 kPa (paper-primary, DC 3.5 kV on dry concrete) and 11.4 kPa (paper-secondary, 3.12 kV 1 Hz bipolar square-wave on dry acrylic glass) were measured under incomparable conditions and must not be merged."
+      }
+    ]
+  },
+  "undetermined_relations": [
+    {
+      "id": "UND-001",
+      "subject_node_id": "NODE-P1-PAD",
+      "object_node_id": "NODE-P2-PAD",
+      "candidate_relation": "outperforms",
+      "reason_undetermined": "Although 14.7 kPa exceeds 11.4 kPa numerically, the pads were tested on different substrates (dry concrete vs. dry acrylic glass) with different waveforms (DC 3.5 kV vs. 3.12 kV 1 Hz bipolar).",
+      "missing_evidence_or_control": "Parallel shear adhesion benchmark on identical concrete and acrylic substrates under matched voltage waveforms."
+    }
+  ],
+  "unreported_items": [
+    {
+      "source_id": "paper-secondary",
+      "paragraph_id": "p4",
+      "item": "Raw force-time traces (Fig. S2) and rough concrete shear performance for soft footpad",
+      "reason": "Explicitly noted as omitted from this text release; no supplementary pixel or CSV traces provided."
+    }
+  ],
+  "in_source_conflicts": [
+    {
+      "source_id": "paper-primary",
+      "paragraph_id": "sec3-p2",
+      "conflict_summary": "Voltage operating window trade-off: >4.0 kV induces humid-dust dielectric breakdown while <2.5 kV fails to hold the 480 g robot."
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "queries": [
+    {
+      "query_id": "Q1",
+      "title": "跨篇共享概念对齐 vs. 不同样品/实验条件不可合并边界查询",
+      "question": "两篇论文在哪些核心科学概念上实现了跨篇对齐？它们各自的物理样品、实验条件与实测指标有何差异，为何不能合并为同一实例结论？",
+      "query_type": "cross_paper_concept_and_boundary",
+      "parameters": {
+        "keyword": "",
+        "include_all_alignments": true,
+        "max_hops": 2
+      }
+    },
+    {
+      "query_id": "Q2",
+      "title": "作者主实验方法/材料 → 适用条件 → 指标与发现的多跳证据链查询",
+      "question": "排除综述引文转述（cited_work_mention）后，各篇作者自身实验的方法或材料通过哪些有向关系与适用条件支撑最终性能指标与研究结论？",
+      "query_type": "multi_hop_mechanism_to_finding",
+      "parameters": {
+        "start_entity_types": ["method", "material"],
+        "target_entity_types": ["condition", "metric", "finding"],
+        "primary_only": true,
+        "max_hops": 3
+      }
+    },
+    {
+      "query_id": "Q3",
+      "title": "源内冲突、未报告边界与跨篇无法确定关系（undetermined_relations）审计查询",
+      "question": "图谱中存在哪些源内冲突或权衡结论、未报告的图像/附件数据边界，以及因缺乏同条件对照而无法确定的跨篇优劣/等价关系？",
+      "query_type": "conflict_and_undetermined_audit",
+      "parameters": {
+        "include_unreported": true,
+        "include_in_source_conflicts": true
+      }
+    },
+    {
+      "query_id": "Q4",
+      "title": "本文主实验证据 vs. 被引文献转述分层及 JATS XML 行内公式溯源查询",
+      "question": "图谱如何区分作者自身实验证据与被引文献背景转述？涉及上下标或行内公式的定量结论如何回溯至 JATS paragraph_id 与 publisher XML？",
+      "query_type": "provenance_and_role_audit",
+      "parameters": {
+        "check_xml_formulas": true
+      }
+    }
+  ]
+}

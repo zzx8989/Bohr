@@ -1,0 +1,40 @@
+{
+  "source_id": "paper-primary",
+  "doi": "10.1000/example.primary.2013",
+  "title": "Flexible Interdigital Electroadhesive Pads for Vertical Wall Climbing",
+  "authors": ["Rui Liu", "Rui Chen", "Hua Shen", "Rong Zhang"],
+  "year": "2013",
+  "license": "CC-BY-4.0",
+  "paragraphs": [
+    {
+      "paragraph_id": "sec1-p1",
+      "section_id": "sec1",
+      "section_title": "Introduction",
+      "text": "Electroadhesion (EA) generates normal and shear electrostatic clamping forces on both conductive and insulating vertical walls without mechanical suction noise."
+    },
+    {
+      "paragraph_id": "sec1-p2",
+      "section_id": "sec1",
+      "section_title": "Introduction",
+      "text": "Prior vacuum-based climbing mechanisms reviewed by Prahlad et al. (2008) suffered rapid leakage on porous masonry substrates."
+    },
+    {
+      "paragraph_id": "sec2-p1",
+      "section_id": "sec2",
+      "section_title": "Materials and Methods",
+      "text": "We fabricated a rigid-flex copper-clad Kapton interdigital electroadhesive pad with electrode width 1.5 mm, spacing 1.5 mm, and polyimide encapsulation thickness 50 um."
+    },
+    {
+      "paragraph_id": "sec3-p1",
+      "section_id": "sec3",
+      "section_title": "Results and Limitations",
+      "text": "Under DC excitation at 3.5 kV on dry concrete wall substrates, the copper-Kapton pad achieved a shear adhesion pressure of 14.7 kPa and normal adhesion pressure of 2.1 kPa."
+    },
+    {
+      "paragraph_id": "sec3-p2",
+      "section_id": "sec3",
+      "section_title": "Results and Limitations",
+      "text": "However, raising DC excitation above 4.0 kV caused localized dielectric breakdown along humid dust channels, whereas dropping below 2.5 kV failed to support the 480 g tracked robot."
+    }
+  ]
+}

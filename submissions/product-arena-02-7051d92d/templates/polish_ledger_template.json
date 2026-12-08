@@ -1,0 +1,19 @@
+{
+  "manuscript_source": "draft.md",
+  "target_register": "journal_paper",
+  "language": "en",
+  "global_notes": "Template only",
+  "entries": [
+    {
+      "sentence_id": "P01-S01",
+      "section": "Abstract",
+      "action": "modified",
+      "original": "Example original sentence.",
+      "polished": "Example polished sentence.",
+      "edit_types": ["grammar_syntax", "academic_register"],
+      "rationale": "Corrected subject-verb agreement while preserving original hedging and numeric anchors.",
+      "requires_author_confirmation": false,
+      "author_confirmation_note": ""
+    }
+  ]
+}

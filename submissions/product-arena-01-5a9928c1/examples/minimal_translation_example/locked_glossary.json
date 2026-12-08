@@ -1,0 +1,33 @@
+{
+  "schema_version": "1.0",
+  "domain": "soft_robotics_electroadhesion",
+  "terms": [
+    {
+      "en": "electroadhesion",
+      "abbr": "EA",
+      "zh_locked": "静电吸附",
+      "allowed_variants": [],
+      "forbidden_zh": ["电粘附", "电黏附", "静电附着"],
+      "require_first_full_zh": true,
+      "locked": true
+    },
+    {
+      "en": "dielectric elastomer actuator",
+      "abbr": "DEA",
+      "zh_locked": "介电弹性体驱动器",
+      "allowed_variants": [],
+      "forbidden_zh": ["介电弹性体作动器", "电介质致动器"],
+      "require_first_full_zh": true,
+      "locked": true
+    },
+    {
+      "en": "shear adhesion pressure",
+      "abbr": "",
+      "zh_locked": "切向吸附压强",
+      "allowed_variants": [],
+      "forbidden_zh": ["剪切粘附压力", "剪切附着力"],
+      "require_first_full_zh": false,
+      "locked": true
+    }
+  ]
+}

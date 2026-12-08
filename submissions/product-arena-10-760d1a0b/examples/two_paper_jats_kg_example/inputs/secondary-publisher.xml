@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<article id="paper-secondary">
+  <front>
+    <article-meta>
+      <article-id pub-id-type="doi">10.1000/example.secondary.2018</article-id>
+      <title-group>
+        <article-title>Soft Wall-Climbing Robot Combining Dielectric Elastomer Actuator and Electrostatic Adhesion</article-title>
+      </title-group>
+      <contrib-group>
+        <contrib contrib-type="author"><name><surname>Gu</surname><given-names>Guoying</given-names></name></contrib>
+        <contrib contrib-type="author"><name><surname>Zou</surname><given-names>Jiang</given-names></name></contrib>
+      </contrib-group>
+      <pub-date><year>2018</year></pub-date>
+    </article-meta>
+  </front>
+  <body>
+    <sec id="sec1">
+      <title>Introduction</title>
+      <p id="p1">Soft wall-climbing robots integrate electrostatic adhesion (electroadhesion) feet with a pre-stretched dielectric elastomer actuator (DEA) body to crawl across smooth and curved surfaces.</p>
+    </sec>
+    <sec id="sec2">
+      <title>Fabrication and Actuation</title>
+      <p id="p2">Each soft electroadhesive footpad uses carbon-grease compliant electrodes embedded inside silicone elastomer (Ecoflex 00-30, total thickness 450 um) rather than rigid polyimide film.</p>
+    </sec>
+    <sec id="sec3">
+      <title>Experimental Findings</title>
+      <p id="p3">Driven by a bipolar square-wave signal at 3.12 kV and 1 Hz on dry acrylic glass wall substrates, the soft footpad yielded a maximum shear stress <inline-formula><tex-math>\sigma_{max} = 11.4\text{ kPa}</tex-math></inline-formula> and enabled a crawling speed of 0.75 body length/s.</p>
+    </sec>
+    <sec id="sec4">
+      <title>Discussion and Unreported Scope</title>
+      <p id="p4">Bipolar square-wave excitation mitigated residual charge decay relative to DC excitation, though performance metrics on rough concrete walls and supplementary raw force-time traces (Fig. S2) were not included in this text release.</p>
+    </sec>
+  </body>
+</article>

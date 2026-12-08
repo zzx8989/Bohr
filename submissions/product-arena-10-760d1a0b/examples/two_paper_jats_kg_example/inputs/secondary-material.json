@@ -1,0 +1,34 @@
+{
+  "source_id": "paper-secondary",
+  "doi": "10.1000/example.secondary.2018",
+  "title": "Soft Wall-Climbing Robot Combining Dielectric Elastomer Actuator and Electrostatic Adhesion",
+  "authors": ["Guoying Gu", "Jiang Zou", "Ruike Zhao", "Xuanhe Zhao", "Xiangyang Zhu"],
+  "year": "2018",
+  "license": "CC-BY-4.0",
+  "paragraphs": [
+    {
+      "paragraph_id": "p1",
+      "section_id": "sec1",
+      "section_title": "Introduction",
+      "text": "Soft wall-climbing robots integrate electrostatic adhesion (electroadhesion) feet with a pre-stretched dielectric elastomer actuator (DEA) body to crawl across smooth and curved surfaces."
+    },
+    {
+      "paragraph_id": "p2",
+      "section_id": "sec2",
+      "section_title": "Fabrication and Actuation",
+      "text": "Each soft electroadhesive footpad uses carbon-grease compliant electrodes embedded inside silicone elastomer (Ecoflex 00-30, total thickness 450 um) rather than rigid polyimide film."
+    },
+    {
+      "paragraph_id": "p3",
+      "section_id": "sec3",
+      "section_title": "Experimental Findings",
+      "text": "Driven by a bipolar square-wave signal at 3.12 kV and 1 Hz on dry acrylic glass wall substrates, the soft footpad yielded a maximum shear stress sigma_max = 11.4 kPa and enabled a crawling speed of 0.75 body length/s."
+    },
+    {
+      "paragraph_id": "p4",
+      "section_id": "sec4",
+      "section_title": "Discussion and Unreported Scope",
+      "text": "Bipolar square-wave excitation mitigated residual charge decay relative to DC excitation, though performance metrics on rough concrete walls and supplementary raw force-time traces (Fig. S2) were not included in this text release."
+    }
+  ]
+}

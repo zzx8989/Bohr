@@ -1,0 +1,33 @@
+\documentclass[11pt]{article}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{cleveref}
+\usepackage{hyperref}
+
+\title{Broken Electroadhesion Draft}
+\author{Example Author}
+
+\begin{document}
+\maketitle
+
+\section{Experiments}
+Parameters were loaded from rig_config.yaml and evaluated in Fig. \ref{fig:missing} \cite{gu2018soft,missing2024}.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Broken parameter table.}
+  \label{tab:broken}
+  \resizebox{\textwidth}{!}{
+  \begin{tabular}{l c r}
+    \hline
+    Param & Value & Source \\
+    \hline
+    Voltage & 3.0 kV & config & extra_col \\
+    \hline
+  \end{tabular}
+  }
+\end{table}
+
+\bibliographystyle{plain}
+\bibliography{refs}
+\end{document}

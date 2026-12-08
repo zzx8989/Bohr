@@ -1,0 +1,94 @@
+{
+  "taxonomy_groups": [
+    {
+      "group_id": "ROUTE-1",
+      "group_name": "Rigid-Flex Polyimide Interdigital Electroadhesion",
+      "comparison_dimensions": [
+        "excitation_waveform",
+        "release_speed",
+        "substrate_regime"
+      ],
+      "lit_ids": [
+        "LIT-001",
+        "LIT-002",
+        "LIT-004"
+      ],
+      "shared_limitations": "DC excitation causes residual charge retention and slow detachment, while >75% RH degrades shear stress."
+    },
+    {
+      "group_id": "ROUTE-2",
+      "group_name": "Soft Dielectric-Elastomer & Bipolar Pulsed Actuation",
+      "comparison_dimensions": [
+        "compliance",
+        "bipolar_release",
+        "tether_constraint"
+      ],
+      "lit_ids": [
+        "LIT-003",
+        "LIT-006"
+      ],
+      "shared_limitations": "Soft actuators improve conformability and bipolar pulses aid release, yet integrated 50 um polyimide pad benchmarks remain scarce."
+    },
+    {
+      "group_id": "ROUTE-3",
+      "group_name": "Bio-Inspired Microstructured Dry Adhesives",
+      "comparison_dimensions": [
+        "preload_sensitivity",
+        "dust_tolerance"
+      ],
+      "lit_ids": [
+        "LIT-005"
+      ],
+      "shared_limitations": "Pure gecko fibrillar structures lose preload rapidly on rough or dusty vertical substrates."
+    }
+  ],
+  "research_gaps": [
+    {
+      "gap_id": "GAP-01",
+      "statement": "DC-driven flexible polyimide pads retain residual charges causing slow release, whereas existing bipolar pulse studies lack characterization on 50 um copper-polyimide interdigital pads.",
+      "derived_from_lit_ids": [
+        "LIT-001",
+        "LIT-002",
+        "LIT-006"
+      ],
+      "is_author_judgment": false,
+      "addressed_by_own_ids": [
+        "OWN-001",
+        "OWN-002"
+      ]
+    },
+    {
+      "gap_id": "GAP-02",
+      "statement": "High humidity (>75% RH) and dusty surfaces degrade electrostatic shear stress across rigid and soft designs.",
+      "derived_from_lit_ids": [
+        "LIT-004",
+        "LIT-005"
+      ],
+      "is_author_judgment": false,
+      "addressed_by_own_ids": [
+        "OWN-002"
+      ]
+    }
+  ],
+  "contributions": [
+    {
+      "contrib_id": "C1",
+      "claim": "Fabricates a 50 um copper-polyimide interdigital electroadhesive footpad with 1.2 mm electrode width.",
+      "grounded_own_ids": [
+        "OWN-001"
+      ],
+      "figure_or_table_refs": []
+    },
+    {
+      "contrib_id": "C2",
+      "claim": "Demonstrates 15.8 kPa shear adhesion pressure and 0.18 s release time at 3.2 kV, 5 Hz bipolar excitation on dry glass (40% RH) in Table 1 and Fig. 2.",
+      "grounded_own_ids": [
+        "OWN-002"
+      ],
+      "figure_or_table_refs": [
+        "Table 1",
+        "Fig. 2"
+      ]
+    }
+  ]
+}

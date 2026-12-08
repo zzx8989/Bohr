@@ -1,0 +1,1891 @@
+{
+  "schema_version": "1.0.0",
+  "example_only": true,
+  "base_namespace": "https://purl.org/nanopub/temp/bohr-np/",
+  "source_document": {
+    "source_id": "doi:10.1000/example.nanopub.2025",
+    "doi": "10.1000/example.nanopub.2025",
+    "title": "Compliant Interdigital Electroadhesive Footpads for Wall-Climbing Robots (Example Only Excerpt)",
+    "authors": [
+      "Alice Chen",
+      "Bob Li",
+      "Carol Zhang"
+    ],
+    "year": 2025,
+    "venue_or_journal": "Example Robotics Letters",
+    "version": "source-v1",
+    "source_file": "source_paper_excerpt.md",
+    "source_format": "markdown"
+  },
+  "nanopublications": [
+    {
+      "np_id": "NP-0001",
+      "uri": "https://purl.org/nanopub/temp/bohr-np/NP-0001",
+      "head": {
+        "np_uri": "https://purl.org/nanopub/temp/bohr-np/NP-0001",
+        "assertion_graph": "#assertion",
+        "provenance_graph": "#provenance",
+        "pubinfo_graph": "#pubinfo"
+      },
+      "assertion": {
+        "assertion_id": "NP-0001-A1",
+        "statement": "Electroadhesion clamps robots onto conductive and insulating substrates without acoustic noise",
+        "epistemic_status": "asserted",
+        "subject": {
+          "label": "Electroadhesion (EA)",
+          "entity_type": "method_or_algorithm",
+          "identifier": "local:np-0001-subj"
+        },
+        "predicate": {
+          "id": "operates_reliably_under",
+          "uri": "https://purl.org/nanopub/vocab/scipred#operatesReliablyUnder",
+          "polarity": "positive",
+          "direction": "forward",
+          "surface_form": "operates reliably under"
+        },
+        "object": {
+          "label": "conductive and insulating substrates",
+          "entity_type": "condition_or_regime",
+          "identifier": "local:np-0001-obj",
+          "quantification": null
+        },
+        "conditions_and_scope": {
+          "scope_type": "domain_bounded",
+          "conditions": [
+            "without acoustic noise"
+          ],
+          "material_or_domain": "wall-climbing substrates",
+          "limitations": "Applies to conductive and insulating surfaces"
+        }
+      },
+      "provenance": {
+        "evidence_type": "direct_evidence",
+        "confidence": "high",
+        "confidence_score": 0.92,
+        "confidence_rationale": "Explicit capability claim stated in Introduction PAS-0002.S1.",
+        "extraction_method": "passage_grounded_atomic_decomposition",
+        "evidence_bindings": [
+          {
+            "evidence_id": "EV-0001",
+            "passage_id": "PAS-0002",
+            "sentence_ids": [
+              "PAS-0002.S1"
+            ],
+            "evidence_quote": "Electroadhesion (EA) clamps robots onto conductive and insulating substrates without acoustic noise.",
+            "locator": {
+              "source_file": "source_paper_excerpt.md",
+              "locator_type": "text_section_lines",
+              "pdf_page": null,
+              "section": "1. Introduction and Prior Work",
+              "figure_or_table": null
+            },
+            "supports_aspect": "full_assertion"
+          }
+        ],
+        "attributed_source": {
+          "source_id": "doi:10.1000/example.nanopub.2025",
+          "doi": "10.1000/example.nanopub.2025",
+          "title": "Compliant Interdigital Electroadhesive Footpads for Wall-Climbing Robots (Example Only Excerpt)",
+          "authors": [
+            "Alice Chen",
+            "Bob Li",
+            "Carol Zhang"
+          ],
+          "year": 2025,
+          "version": "source-v1",
+          "cited_work_reference": null
+        }
+      },
+      "pubinfo": {
+        "created_at": "2026-12-08T00:00:00Z",
+        "creator": "nanopublication-builder",
+        "skill_version": "1.0.0",
+        "license": "CC-BY-4.0",
+        "supersedes": null,
+        "review_status": "verified"
+      }
+    },
+    {
+      "np_id": "NP-0002",
+      "uri": "https://purl.org/nanopub/temp/bohr-np/NP-0002",
+      "head": {
+        "np_uri": "https://purl.org/nanopub/temp/bohr-np/NP-0002",
+        "assertion_graph": "#assertion",
+        "provenance_graph": "#provenance",
+        "pubinfo_graph": "#pubinfo"
+      },
+      "assertion": {
+        "assertion_id": "NP-0002-A1",
+        "statement": "Prior pneumatic suction grippers lose vacuum pressure rapidly on porous concrete surfaces (Prahlad et al., 2008)",
+        "epistemic_status": "cited_prior_work",
+        "subject": {
+          "label": "Prior pneumatic suction grippers",
+          "entity_type": "system_or_device",
+          "identifier": "local:np-0002-subj"
+        },
+        "predicate": {
+          "id": "fails_under",
+          "uri": "https://purl.org/nanopub/vocab/scipred#failsUnder",
+          "polarity": "negative",
+          "direction": "forward",
+          "surface_form": "fails under"
+        },
+        "object": {
+          "label": "porous concrete surfaces",
+          "entity_type": "condition_or_regime",
+          "identifier": "local:np-0002-obj",
+          "quantification": null
+        },
+        "conditions_and_scope": {
+          "scope_type": "conditional",
+          "conditions": [
+            "porous concrete surfaces"
+          ],
+          "material_or_domain": "pneumatic suction grippers",
+          "limitations": "Cited background limitation from Prahlad et al. (2008)"
+        }
+      },
+      "provenance": {
+        "evidence_type": "cited_claim",
+        "confidence": "medium",
+        "confidence_score": 0.85,
+        "confidence_rationale": "Explicitly attributed to Prahlad et al. (2008) in PAS-0002.S2.",
+        "extraction_method": "passage_grounded_atomic_decomposition",
+        "evidence_bindings": [
+          {
+            "evidence_id": "EV-0002",
+            "passage_id": "PAS-0002",
+            "sentence_ids": [
+              "PAS-0002.S2"
+            ],
+            "evidence_quote": "Prior pneumatic suction grippers reviewed by Prahlad et al. (2008) lose vacuum pressure rapidly on porous concrete surfaces.",
+            "locator": {
+              "source_file": "source_paper_excerpt.md",
+              "locator_type": "text_section_lines",
+              "pdf_page": null,
+              "section": "1. Introduction and Prior Work",
+              "figure_or_table": null
+            },
+            "supports_aspect": "full_assertion"
+          }
+        ],
+        "attributed_source": {
+          "source_id": "doi:10.1000/example.nanopub.2025",
+          "doi": "10.1000/example.nanopub.2025",
+          "title": "Compliant Interdigital Electroadhesive Footpads for Wall-Climbing Robots (Example Only Excerpt)",
+          "authors": [
+            "Alice Chen",
+            "Bob Li",
+            "Carol Zhang"
+          ],
+          "year": 2025,
+          "version": "source-v1",
+          "cited_work_reference": "Prahlad et al. (2008)"
+        }
+      },
+      "pubinfo": {
+        "created_at": "2026-12-08T00:00:00Z",
+        "creator": "nanopublication-builder",
+        "skill_version": "1.0.0",
+        "license": "CC-BY-4.0",
+        "supersedes": null,
+        "review_status": "verified"
+      }
+    },
+    {
+      "np_id": "NP-0003",
+      "uri": "https://purl.org/nanopub/temp/bohr-np/NP-0003",
+      "head": {
+        "np_uri": "https://purl.org/nanopub/temp/bohr-np/NP-0003",
+        "assertion_graph": "#assertion",
+        "provenance_graph": "#provenance",
+        "pubinfo_graph": "#pubinfo"
+      },
+      "assertion": {
+        "assertion_id": "NP-0003-A1",
+        "statement": "The compliant electroadhesive footpad consists of patterned copper-polyimide interdigital electrodes",
+        "epistemic_status": "asserted",
+        "subject": {
+          "label": "compliant electroadhesive footpad",
+          "entity_type": "system_or_device",
+          "identifier": "local:np-0003-subj"
+        },
+        "predicate": {
+          "id": "consists_of",
+          "uri": "https://purl.org/nanopub/vocab/scipred#consistsOf",
+          "polarity": "neutral",
+          "direction": "forward",
+          "surface_form": "consists of"
+        },
+        "object": {
+          "label": "patterned copper-polyimide interdigital electrodes",
+          "entity_type": "material_or_chemical",
+          "identifier": "local:np-0003-obj",
+          "quantification": null
+        },
+        "conditions_and_scope": {
+          "scope_type": "domain_bounded",
+          "conditions": [
+            "50 um polyimide dielectric encapsulation"
+          ],
+          "material_or_domain": "copper-polyimide footpad",
+          "limitations": "Structural specification in PAS-0003.S1"
+        }
+      },
+      "provenance": {
+        "evidence_type": "direct_evidence",
+        "confidence": "high",
+        "confidence_score": 0.96,
+        "confidence_rationale": "Verbatim material composition specification in PAS-0003.S1.",
+        "extraction_method": "passage_grounded_atomic_decomposition",
+        "evidence_bindings": [
+          {
+            "evidence_id": "EV-0003",
+            "passage_id": "PAS-0003",
+            "sentence_ids": [
+              "PAS-0003.S1"
+            ],
+            "evidence_quote": "compliant electroadhesive footpad consists of patterned copper-polyimide interdigital electrodes",
+            "locator": {
+              "source_file": "source_paper_excerpt.md",
+              "locator_type": "text_section_lines",
+              "pdf_page": null,
+              "section": "2. Materials and Pad Configuration",
+              "figure_or_table": null
+            },
+            "supports_aspect": "full_assertion"
+          }
+        ],
+        "attributed_source": {
+          "source_id": "doi:10.1000/example.nanopub.2025",
+          "doi": "10.1000/example.nanopub.2025",
+          "title": "Compliant Interdigital Electroadhesive Footpads for Wall-Climbing Robots (Example Only Excerpt)",
+          "authors": [
+            "Alice Chen",
+            "Bob Li",
+            "Carol Zhang"
+          ],
+          "year": 2025,
+          "version": "source-v1",
+          "cited_work_reference": null
+        }
+      },
+      "pubinfo": {
+        "created_at": "2026-12-08T00:00:00Z",
+        "creator": "nanopublication-builder",
+        "skill_version": "1.0.0",
+        "license": "CC-BY-4.0",
+        "supersedes": null,
+        "review_status": "verified"
+      }
+    },
+    {
+      "np_id": "NP-0004",
+      "uri": "https://purl.org/nanopub/temp/bohr-np/NP-0004",
+      "head": {
+        "np_uri": "https://purl.org/nanopub/temp/bohr-np/NP-0004",
+        "assertion_graph": "#assertion",
+        "provenance_graph": "#provenance",
+        "pubinfo_graph": "#pubinfo"
+      },
+      "assertion": {
+        "assertion_id": "NP-0004-A1",
+        "statement": "The compliant electroadhesive footpad has a polyimide dielectric film thickness of 50 um",
+        "epistemic_status": "asserted",
+        "subject": {
+          "label": "compliant electroadhesive footpad",
+          "entity_type": "system_or_device",
+          "identifier": "local:np-0004-subj"
+        },
+        "predicate": {
+          "id": "has_parameter",
+          "uri": "https://purl.org/nanopub/vocab/scipred#hasParameter",
+          "polarity": "neutral",
+          "direction": "forward",
+          "surface_form": "has parameter"
+        },
+        "object": {
+          "label": "polyimide dielectric film thickness 50 um",
+          "entity_type": "parameter_or_variable",
+          "identifier": "local:np-0004-obj",
+          "quantification": {
+            "operator": "=",
+            "value": 50.0,
+            "min_value": null,
+            "max_value": null,
+            "unit": "um",
+            "raw_text": "50 um"
+          }
+        },
+        "conditions_and_scope": {
+          "scope_type": "domain_bounded",
+          "conditions": [
+            "baseline encapsulation thickness"
+          ],
+          "material_or_domain": "polyimide dielectric film",
+          "limitations": "Design thickness parameter"
+        }
+      },
+      "provenance": {
+        "evidence_type": "direct_evidence",
+        "confidence": "high",
+        "confidence_score": 0.97,
+        "confidence_rationale": "Direct numerical thickness parameter in PAS-0003.S1.",
+        "extraction_method": "passage_grounded_atomic_decomposition",
+        "evidence_bindings": [
+          {
+            "evidence_id": "EV-0004",
+            "passage_id": "PAS-0003",
+            "sentence_ids": [
+              "PAS-0003.S1"
+            ],
+            "evidence_quote": "encapsulated in a 50 um polyimide dielectric film.",
+            "locator": {
+              "source_file": "source_paper_excerpt.md",
+              "locator_type": "text_section_lines",
+              "pdf_page": null,
+              "section": "2. Materials and Pad Configuration",
+              "figure_or_table": null
+            },
+            "supports_aspect": "full_assertion"
+          }
+        ],
+        "attributed_source": {
+          "source_id": "doi:10.1000/example.nanopub.2025",
+          "doi": "10.1000/example.nanopub.2025",
+          "title": "Compliant Interdigital Electroadhesive Footpads for Wall-Climbing Robots (Example Only Excerpt)",
+          "authors": [
+            "Alice Chen",
+            "Bob Li",
+            "Carol Zhang"
+          ],
+          "year": 2025,
+          "version": "source-v1",
+          "cited_work_reference": null
+        }
+      },
+      "pubinfo": {
+        "created_at": "2026-12-08T00:00:00Z",
+        "creator": "nanopublication-builder",
+        "skill_version": "1.0.0",
+        "license": "CC-BY-4.0",
+        "supersedes": null,
+        "review_status": "verified"
+      }
+    },
+    {
+      "np_id": "NP-0005",
+      "uri": "https://purl.org/nanopub/temp/bohr-np/NP-0005",
+      "head": {
+        "np_uri": "https://purl.org/nanopub/temp/bohr-np/NP-0005",
+        "assertion_graph": "#assertion",
+        "provenance_graph": "#provenance",
+        "pubinfo_graph": "#pubinfo"
+      },
+      "assertion": {
+        "assertion_id": "NP-0005-A1",
+        "statement": "The compliant footpad has an interdigital electrode width of 1.2 mm",
+        "epistemic_status": "asserted",
+        "subject": {
+          "label": "compliant electroadhesive footpad",
+          "entity_type": "system_or_device",
+          "identifier": "local:np-0005-subj"
+        },
+        "predicate": {
+          "id": "has_parameter",
+          "uri": "https://purl.org/nanopub/vocab/scipred#hasParameter",
+          "polarity": "neutral",
+          "direction": "forward",
+          "surface_form": "has parameter"
+        },
+        "object": {
+          "label": "interdigital electrode width 1.2 mm",
+          "entity_type": "parameter_or_variable",
+          "identifier": "local:np-0005-obj",
+          "quantification": {
+            "operator": "=",
+            "value": 1.2,
+            "min_value": null,
+            "max_value": null,
+            "unit": "mm",
+            "raw_text": "1.2 mm"
+          }
+        },
+        "conditions_and_scope": {
+          "scope_type": "domain_bounded",
+          "conditions": [
+            "patterned copper-polyimide design"
+          ],
+          "material_or_domain": "interdigital electrode",
+          "limitations": "Geometric width parameter"
+        }
+      },
+      "provenance": {
+        "evidence_type": "direct_evidence",
+        "confidence": "high",
+        "confidence_score": 0.97,
+        "confidence_rationale": "Direct numerical electrode width in PAS-0003.S2.",
+        "extraction_method": "passage_grounded_atomic_decomposition",
+        "evidence_bindings": [
+          {
+            "evidence_id": "EV-0005",
+            "passage_id": "PAS-0003",
+            "sentence_ids": [
+              "PAS-0003.S2"
+            ],
+            "evidence_quote": "The interdigital electrode width is 1.2 mm",
+            "locator": {
+              "source_file": "source_paper_excerpt.md",
+              "locator_type": "text_section_lines",
+              "pdf_page": null,
+              "section": "2. Materials and Pad Configuration",
+              "figure_or_table": null
+            },
+            "supports_aspect": "full_assertion"
+          }
+        ],
+        "attributed_source": {
+          "source_id": "doi:10.1000/example.nanopub.2025",
+          "doi": "10.1000/example.nanopub.2025",
+          "title": "Compliant Interdigital Electroadhesive Footpads for Wall-Climbing Robots (Example Only Excerpt)",
+          "authors": [
+            "Alice Chen",
+            "Bob Li",
+            "Carol Zhang"
+          ],
+          "year": 2025,
+          "version": "source-v1",
+          "cited_work_reference": null
+        }
+      },
+      "pubinfo": {
+        "created_at": "2026-12-08T00:00:00Z",
+        "creator": "nanopublication-builder",
+        "skill_version": "1.0.0",
+        "license": "CC-BY-4.0",
+        "supersedes": null,
+        "review_status": "verified"
+      }
+    },
+    {
+      "np_id": "NP-0006",
+      "uri": "https://purl.org/nanopub/temp/bohr-np/NP-0006",
+      "head": {
+        "np_uri": "https://purl.org/nanopub/temp/bohr-np/NP-0006",
+        "assertion_graph": "#assertion",
+        "provenance_graph": "#provenance",
+        "pubinfo_graph": "#pubinfo"
+      },
+      "assertion": {
+        "assertion_id": "NP-0006-A1",
+        "statement": "The compliant footpad has an inter-electrode spacing of 1.2 mm",
+        "epistemic_status": "asserted",
+        "subject": {
+          "label": "compliant electroadhesive footpad",
+          "entity_type": "system_or_device",
+          "identifier": "local:np-0006-subj"
+        },
+        "predicate": {
+          "id": "has_parameter",
+          "uri": "https://purl.org/nanopub/vocab/scipred#hasParameter",
+          "polarity": "neutral",
+          "direction": "forward",
+          "surface_form": "has parameter"
+        },
+        "object": {
+          "label": "inter-electrode spacing 1.2 mm",
+          "entity_type": "parameter_or_variable",
+          "identifier": "local:np-0006-obj",
+          "quantification": {
+            "operator": "=",
+            "value": 1.2,
+            "min_value": null,
+            "max_value": null,
+            "unit": "mm",
+            "raw_text": "1.2 mm"
+          }
+        },
+        "conditions_and_scope": {
+          "scope_type": "domain_bounded",
+          "conditions": [
+            "patterned copper-polyimide design"
+          ],
+          "material_or_domain": "inter-electrode gap",
+          "limitations": "Geometric spacing parameter"
+        }
+      },
+      "provenance": {
+        "evidence_type": "direct_evidence",
+        "confidence": "high",
+        "confidence_score": 0.97,
+        "confidence_rationale": "Direct numerical spacing in PAS-0003.S2.",
+        "extraction_method": "passage_grounded_atomic_decomposition",
+        "evidence_bindings": [
+          {
+            "evidence_id": "EV-0006",
+            "passage_id": "PAS-0003",
+            "sentence_ids": [
+              "PAS-0003.S2"
+            ],
+            "evidence_quote": "the inter-electrode spacing is 1.2 mm.",
+            "locator": {
+              "source_file": "source_paper_excerpt.md",
+              "locator_type": "text_section_lines",
+              "pdf_page": null,
+              "section": "2. Materials and Pad Configuration",
+              "figure_or_table": null
+            },
+            "supports_aspect": "full_assertion"
+          }
+        ],
+        "attributed_source": {
+          "source_id": "doi:10.1000/example.nanopub.2025",
+          "doi": "10.1000/example.nanopub.2025",
+          "title": "Compliant Interdigital Electroadhesive Footpads for Wall-Climbing Robots (Example Only Excerpt)",
+          "authors": [
+            "Alice Chen",
+            "Bob Li",
+            "Carol Zhang"
+          ],
+          "year": 2025,
+          "version": "source-v1",
+          "cited_work_reference": null
+        }
+      },
+      "pubinfo": {
+        "created_at": "2026-12-08T00:00:00Z",
+        "creator": "nanopublication-builder",
+        "skill_version": "1.0.0",
+        "license": "CC-BY-4.0",
+        "supersedes": null,
+        "review_status": "verified"
+      }
+    },
+    {
+      "np_id": "NP-0007",
+      "uri": "https://purl.org/nanopub/temp/bohr-np/NP-0007",
+      "head": {
+        "np_uri": "https://purl.org/nanopub/temp/bohr-np/NP-0007",
+        "assertion_graph": "#assertion",
+        "provenance_graph": "#provenance",
+        "pubinfo_graph": "#pubinfo"
+      },
+      "assertion": {
+        "assertion_id": "NP-0007-A1",
+        "statement": "The total wall-climbing robot prototype has a mass of 420 g",
+        "epistemic_status": "asserted",
+        "subject": {
+          "label": "wall-climbing robot prototype",
+          "entity_type": "system_or_device",
+          "identifier": "local:np-0007-subj"
+        },
+        "predicate": {
+          "id": "has_parameter",
+          "uri": "https://purl.org/nanopub/vocab/scipred#hasParameter",
+          "polarity": "neutral",
+          "direction": "forward",
+          "surface_form": "has parameter"
+        },
+        "object": {
+          "label": "total robot prototype mass 420 g",
+          "entity_type": "parameter_or_variable",
+          "identifier": "local:np-0007-obj",
+          "quantification": {
+            "operator": "=",
+            "value": 420.0,
+            "min_value": null,
+            "max_value": null,
+            "unit": "g",
+            "raw_text": "420 g"
+          }
+        },
+        "conditions_and_scope": {
+          "scope_type": "domain_bounded",
+          "conditions": [
+            "complete prototype configuration"
+          ],
+          "material_or_domain": "robot prototype",
+          "limitations": "Prototype total mass"
+        }
+      },
+      "provenance": {
+        "evidence_type": "direct_evidence",
+        "confidence": "high",
+        "confidence_score": 0.97,
+        "confidence_rationale": "Direct numerical mass stated in PAS-0003.S3.",
+        "extraction_method": "passage_grounded_atomic_decomposition",
+        "evidence_bindings": [
+          {
+            "evidence_id": "EV-0007",
+            "passage_id": "PAS-0003",
+            "sentence_ids": [
+              "PAS-0003.S3"
+            ],
+            "evidence_quote": "The total robot prototype mass is 420 g.",
+            "locator": {
+              "source_file": "source_paper_excerpt.md",
+              "locator_type": "text_section_lines",
+              "pdf_page": null,
+              "section": "2. Materials and Pad Configuration",
+              "figure_or_table": null
+            },
+            "supports_aspect": "full_assertion"
+          }
+        ],
+        "attributed_source": {
+          "source_id": "doi:10.1000/example.nanopub.2025",
+          "doi": "10.1000/example.nanopub.2025",
+          "title": "Compliant Interdigital Electroadhesive Footpads for Wall-Climbing Robots (Example Only Excerpt)",
+          "authors": [
+            "Alice Chen",
+            "Bob Li",
+            "Carol Zhang"
+          ],
+          "year": 2025,
+          "version": "source-v1",
+          "cited_work_reference": null
+        }
+      },
+      "pubinfo": {
+        "created_at": "2026-12-08T00:00:00Z",
+        "creator": "nanopublication-builder",
+        "skill_version": "1.0.0",
+        "license": "CC-BY-4.0",
+        "supersedes": null,
+        "review_status": "verified"
+      }
+    },
+    {
+      "np_id": "NP-0008",
+      "uri": "https://purl.org/nanopub/temp/bohr-np/NP-0008",
+      "head": {
+        "np_uri": "https://purl.org/nanopub/temp/bohr-np/NP-0008",
+        "assertion_graph": "#assertion",
+        "provenance_graph": "#provenance",
+        "pubinfo_graph": "#pubinfo"
+      },
+      "assertion": {
+        "assertion_id": "NP-0008-A1",
+        "statement": "Copper-polyimide pad achieves a normal adhesion pressure of 2.4 kPa on smooth glass at 3.2 kV DC and 40% RH",
+        "epistemic_status": "asserted",
+        "subject": {
+          "label": "copper-polyimide pad",
+          "entity_type": "system_or_device",
+          "identifier": "local:np-0008-subj"
+        },
+        "predicate": {
+          "id": "achieves_metric",
+          "uri": "https://purl.org/nanopub/vocab/scipred#achievesMetric",
+          "polarity": "positive",
+          "direction": "forward",
+          "surface_form": "achieves metric"
+        },
+        "object": {
+          "label": "normal adhesion pressure 2.4 kPa",
+          "entity_type": "performance_metric",
+          "identifier": "local:np-0008-obj",
+          "quantification": {
+            "operator": "=",
+            "value": 2.4,
+            "min_value": null,
+            "max_value": null,
+            "unit": "kPa",
+            "raw_text": "2.4 kPa"
+          }
+        },
+        "conditions_and_scope": {
+          "scope_type": "conditional",
+          "conditions": [
+            "dry indoor conditions (40% RH)",
+            "3.2 kV DC excitation",
+            "smooth glass substrate"
+          ],
+          "material_or_domain": "copper-polyimide pad",
+          "limitations": "Valid under dry 40% RH and 3.2 kV DC"
+        }
+      },
+      "provenance": {
+        "evidence_type": "direct_evidence",
+        "confidence": "high",
+        "confidence_score": 0.98,
+        "confidence_rationale": "Direct experimental measurement in PAS-0004.S1.",
+        "extraction_method": "passage_grounded_atomic_decomposition",
+        "evidence_bindings": [
+          {
+            "evidence_id": "EV-0008",
+            "passage_id": "PAS-0004",
+            "sentence_ids": [
+              "PAS-0004.S1"
+            ],
+            "evidence_quote": "Under dry indoor conditions (40% RH) at 3.2 kV DC excitation, the copper-polyimide pad achieves a normal adhesion pressure of 2.4 kPa on smooth glass.",
+            "locator": {
+              "source_file": "source_paper_excerpt.md",
+              "locator_type": "text_section_lines",
+              "pdf_page": null,
+              "section": "3. Experimental Setup and Quantitative Results",
+              "figure_or_table": null
+            },
+            "supports_aspect": "full_assertion"
+          }
+        ],
+        "attributed_source": {
+          "source_id": "doi:10.1000/example.nanopub.2025",
+          "doi": "10.1000/example.nanopub.2025",
+          "title": "Compliant Interdigital Electroadhesive Footpads for Wall-Climbing Robots (Example Only Excerpt)",
+          "authors": [
+            "Alice Chen",
+            "Bob Li",
+            "Carol Zhang"
+          ],
+          "year": 2025,
+          "version": "source-v1",
+          "cited_work_reference": null
+        }
+      },
+      "pubinfo": {
+        "created_at": "2026-12-08T00:00:00Z",
+        "creator": "nanopublication-builder",
+        "skill_version": "1.0.0",
+        "license": "CC-BY-4.0",
+        "supersedes": null,
+        "review_status": "verified"
+      }
+    },
+    {
+      "np_id": "NP-0009",
+      "uri": "https://purl.org/nanopub/temp/bohr-np/NP-0009",
+      "head": {
+        "np_uri": "https://purl.org/nanopub/temp/bohr-np/NP-0009",
+        "assertion_graph": "#assertion",
+        "provenance_graph": "#provenance",
+        "pubinfo_graph": "#pubinfo"
+      },
+      "assertion": {
+        "assertion_id": "NP-0009-A1",
+        "statement": "Copper-polyimide pad achieves a shear adhesion pressure of 15.8 kPa on smooth glass at 3.2 kV DC and 40% RH",
+        "epistemic_status": "asserted",
+        "subject": {
+          "label": "copper-polyimide pad",
+          "entity_type": "system_or_device",
+          "identifier": "local:np-0009-subj"
+        },
+        "predicate": {
+          "id": "achieves_metric",
+          "uri": "https://purl.org/nanopub/vocab/scipred#achievesMetric",
+          "polarity": "positive",
+          "direction": "forward",
+          "surface_form": "achieves metric"
+        },
+        "object": {
+          "label": "shear adhesion pressure 15.8 kPa",
+          "entity_type": "performance_metric",
+          "identifier": "local:np-0009-obj",
+          "quantification": {
+            "operator": "=",
+            "value": 15.8,
+            "min_value": null,
+            "max_value": null,
+            "unit": "kPa",
+            "raw_text": "15.8 kPa"
+          }
+        },
+        "conditions_and_scope": {
+          "scope_type": "conditional",
+          "conditions": [
+            "dry indoor conditions (40% RH)",
+            "3.2 kV DC excitation",
+            "smooth glass substrate"
+          ],
+          "material_or_domain": "copper-polyimide pad",
+          "limitations": "Valid under dry 40% RH and 3.2 kV DC"
+        }
+      },
+      "provenance": {
+        "evidence_type": "direct_evidence",
+        "confidence": "high",
+        "confidence_score": 0.98,
+        "confidence_rationale": "Direct experimental measurement in PAS-0004.S2.",
+        "extraction_method": "passage_grounded_atomic_decomposition",
+        "evidence_bindings": [
+          {
+            "evidence_id": "EV-0009",
+            "passage_id": "PAS-0004",
+            "sentence_ids": [
+              "PAS-0004.S2"
+            ],
+            "evidence_quote": "Under the same 3.2 kV DC excitation on smooth glass, the pad achieves a shear adhesion pressure of 15.8 kPa.",
+            "locator": {
+              "source_file": "source_paper_excerpt.md",
+              "locator_type": "text_section_lines",
+              "pdf_page": null,
+              "section": "3. Experimental Setup and Quantitative Results",
+              "figure_or_table": null
+            },
+            "supports_aspect": "full_assertion"
+          }
+        ],
+        "attributed_source": {
+          "source_id": "doi:10.1000/example.nanopub.2025",
+          "doi": "10.1000/example.nanopub.2025",
+          "title": "Compliant Interdigital Electroadhesive Footpads for Wall-Climbing Robots (Example Only Excerpt)",
+          "authors": [
+            "Alice Chen",
+            "Bob Li",
+            "Carol Zhang"
+          ],
+          "year": 2025,
+          "version": "source-v1",
+          "cited_work_reference": null
+        }
+      },
+      "pubinfo": {
+        "created_at": "2026-12-08T00:00:00Z",
+        "creator": "nanopublication-builder",
+        "skill_version": "1.0.0",
+        "license": "CC-BY-4.0",
+        "supersedes": null,
+        "review_status": "verified"
+      }
+    },
+    {
+      "np_id": "NP-0010",
+      "uri": "https://purl.org/nanopub/temp/bohr-np/NP-0010",
+      "head": {
+        "np_uri": "https://purl.org/nanopub/temp/bohr-np/NP-0010",
+        "assertion_graph": "#assertion",
+        "provenance_graph": "#provenance",
+        "pubinfo_graph": "#pubinfo"
+      },
+      "assertion": {
+        "assertion_id": "NP-0010-A1",
+        "statement": "Increasing DC excitation voltage from 1.5 kV to 3.5 kV increases shear adhesion force from 4.1 N to 18.6 N on dry glass",
+        "epistemic_status": "asserted",
+        "subject": {
+          "label": "DC excitation voltage (1.5 kV to 3.5 kV)",
+          "entity_type": "parameter_or_variable",
+          "identifier": "local:np-0010-subj"
+        },
+        "predicate": {
+          "id": "increases",
+          "uri": "https://purl.org/nanopub/vocab/scipred#increases",
+          "polarity": "positive",
+          "direction": "forward",
+          "surface_form": "increases"
+        },
+        "object": {
+          "label": "shear adhesion force (4.1 N to 18.6 N)",
+          "entity_type": "performance_metric",
+          "identifier": "local:np-0010-obj",
+          "quantification": {
+            "operator": "range",
+            "value": null,
+            "min_value": 4.1,
+            "max_value": 18.6,
+            "unit": "N",
+            "raw_text": "4.1 N to 18.6 N"
+          }
+        },
+        "conditions_and_scope": {
+          "scope_type": "conditional",
+          "conditions": [
+            "dry glass substrate",
+            "DC excitation between 1.5 kV and 3.5 kV"
+          ],
+          "material_or_domain": "copper-polyimide pad",
+          "limitations": "Bounded below breakdown threshold"
+        }
+      },
+      "provenance": {
+        "evidence_type": "direct_evidence",
+        "confidence": "high",
+        "confidence_score": 0.96,
+        "confidence_rationale": "Direct parametric sweep measurement in PAS-0005.S1.",
+        "extraction_method": "passage_grounded_atomic_decomposition",
+        "evidence_bindings": [
+          {
+            "evidence_id": "EV-0010",
+            "passage_id": "PAS-0005",
+            "sentence_ids": [
+              "PAS-0005.S1"
+            ],
+            "evidence_quote": "Increasing the DC excitation voltage from 1.5 kV to 3.5 kV increases the shear adhesion force from 4.1 N to 18.6 N on dry glass.",
+            "locator": {
+              "source_file": "source_paper_excerpt.md",
+              "locator_type": "text_section_lines",
+              "pdf_page": null,
+              "section": "3. Experimental Setup and Quantitative Results",
+              "figure_or_table": null
+            },
+            "supports_aspect": "full_assertion"
+          }
+        ],
+        "attributed_source": {
+          "source_id": "doi:10.1000/example.nanopub.2025",
+          "doi": "10.1000/example.nanopub.2025",
+          "title": "Compliant Interdigital Electroadhesive Footpads for Wall-Climbing Robots (Example Only Excerpt)",
+          "authors": [
+            "Alice Chen",
+            "Bob Li",
+            "Carol Zhang"
+          ],
+          "year": 2025,
+          "version": "source-v1",
+          "cited_work_reference": null
+        }
+      },
+      "pubinfo": {
+        "created_at": "2026-12-08T00:00:00Z",
+        "creator": "nanopublication-builder",
+        "skill_version": "1.0.0",
+        "license": "CC-BY-4.0",
+        "supersedes": null,
+        "review_status": "verified"
+      }
+    },
+    {
+      "np_id": "NP-0011",
+      "uri": "https://purl.org/nanopub/temp/bohr-np/NP-0011",
+      "head": {
+        "np_uri": "https://purl.org/nanopub/temp/bohr-np/NP-0011",
+        "assertion_graph": "#assertion",
+        "provenance_graph": "#provenance",
+        "pubinfo_graph": "#pubinfo"
+      },
+      "assertion": {
+        "assertion_id": "NP-0011-A1",
+        "statement": "Increasing dielectric encapsulation thickness from 50 um to 150 um decreases shear adhesion pressure from 15.8 kPa to 7.2 kPa at 3.2 kV",
+        "epistemic_status": "asserted",
+        "subject": {
+          "label": "dielectric encapsulation thickness (50 um to 150 um)",
+          "entity_type": "parameter_or_variable",
+          "identifier": "local:np-0011-subj"
+        },
+        "predicate": {
+          "id": "decreases",
+          "uri": "https://purl.org/nanopub/vocab/scipred#decreases",
+          "polarity": "negative",
+          "direction": "forward",
+          "surface_form": "decreases"
+        },
+        "object": {
+          "label": "shear adhesion pressure (15.8 kPa to 7.2 kPa)",
+          "entity_type": "performance_metric",
+          "identifier": "local:np-0011-obj",
+          "quantification": {
+            "operator": "range",
+            "value": null,
+            "min_value": 7.2,
+            "max_value": 15.8,
+            "unit": "kPa",
+            "raw_text": "15.8 kPa to 7.2 kPa"
+          }
+        },
+        "conditions_and_scope": {
+          "scope_type": "conditional",
+          "conditions": [
+            "3.2 kV excitation",
+            "thickness increased from 50 um to 150 um"
+          ],
+          "material_or_domain": "polyimide dielectric film",
+          "limitations": "Observed at fixed 3.2 kV voltage"
+        }
+      },
+      "provenance": {
+        "evidence_type": "direct_evidence",
+        "confidence": "high",
+        "confidence_score": 0.96,
+        "confidence_rationale": "Direct thickness comparison in PAS-0005.S2.",
+        "extraction_method": "passage_grounded_atomic_decomposition",
+        "evidence_bindings": [
+          {
+            "evidence_id": "EV-0011",
+            "passage_id": "PAS-0005",
+            "sentence_ids": [
+              "PAS-0005.S2"
+            ],
+            "evidence_quote": "increasing the dielectric encapsulation thickness from 50 um to 150 um decreases the shear adhesion pressure from 15.8 kPa to 7.2 kPa at 3.2 kV.",
+            "locator": {
+              "source_file": "source_paper_excerpt.md",
+              "locator_type": "text_section_lines",
+              "pdf_page": null,
+              "section": "3. Experimental Setup and Quantitative Results",
+              "figure_or_table": null
+            },
+            "supports_aspect": "full_assertion"
+          }
+        ],
+        "attributed_source": {
+          "source_id": "doi:10.1000/example.nanopub.2025",
+          "doi": "10.1000/example.nanopub.2025",
+          "title": "Compliant Interdigital Electroadhesive Footpads for Wall-Climbing Robots (Example Only Excerpt)",
+          "authors": [
+            "Alice Chen",
+            "Bob Li",
+            "Carol Zhang"
+          ],
+          "year": 2025,
+          "version": "source-v1",
+          "cited_work_reference": null
+        }
+      },
+      "pubinfo": {
+        "created_at": "2026-12-08T00:00:00Z",
+        "creator": "nanopublication-builder",
+        "skill_version": "1.0.0",
+        "license": "CC-BY-4.0",
+        "supersedes": null,
+        "review_status": "verified"
+      }
+    },
+    {
+      "np_id": "NP-0012",
+      "uri": "https://purl.org/nanopub/temp/bohr-np/NP-0012",
+      "head": {
+        "np_uri": "https://purl.org/nanopub/temp/bohr-np/NP-0012",
+        "assertion_graph": "#assertion",
+        "provenance_graph": "#provenance",
+        "pubinfo_graph": "#pubinfo"
+      },
+      "assertion": {
+        "assertion_id": "NP-0012-A1",
+        "statement": "Bipolar square-wave excitation at 3.2 kV and 5 Hz outperforms constant 3.2 kV DC excitation in detachment release time (0.18 s vs 1.95 s)",
+        "epistemic_status": "asserted",
+        "subject": {
+          "label": "bipolar square-wave excitation (3.2 kV, 5 Hz)",
+          "entity_type": "method_or_algorithm",
+          "identifier": "local:np-0012-subj"
+        },
+        "predicate": {
+          "id": "outperforms",
+          "uri": "https://purl.org/nanopub/vocab/scipred#outperforms",
+          "polarity": "positive",
+          "direction": "forward",
+          "surface_form": "outperforms"
+        },
+        "object": {
+          "label": "constant 3.2 kV DC excitation",
+          "entity_type": "method_or_algorithm",
+          "identifier": "local:np-0012-obj",
+          "quantification": {
+            "operator": "=",
+            "value": 0.18,
+            "min_value": null,
+            "max_value": null,
+            "unit": "s",
+            "raw_text": "0.18 s vs 1.95 s"
+          }
+        },
+        "conditions_and_scope": {
+          "scope_type": "conditional",
+          "conditions": [
+            "dry acrylic substrates",
+            "detachment release time metric"
+          ],
+          "material_or_domain": "compliant pad excitation",
+          "limitations": "Measured specifically for release time on dry acrylic"
+        }
+      },
+      "provenance": {
+        "evidence_type": "direct_evidence",
+        "confidence": "high",
+        "confidence_score": 0.96,
+        "confidence_rationale": "Direct controlled waveform comparison in PAS-0006.S1.",
+        "extraction_method": "passage_grounded_atomic_decomposition",
+        "evidence_bindings": [
+          {
+            "evidence_id": "EV-0012",
+            "passage_id": "PAS-0006",
+            "sentence_ids": [
+              "PAS-0006.S1"
+            ],
+            "evidence_quote": "With bipolar square-wave excitation at 3.2 kV and 5 Hz, the compliant pad achieves a detachment release time of 0.18 s, which outperforms constant 3.2 kV DC excitation (release time 1.95 s) on dry acrylic substrates.",
+            "locator": {
+              "source_file": "source_paper_excerpt.md",
+              "locator_type": "text_section_lines",
+              "pdf_page": null,
+              "section": "3. Experimental Setup and Quantitative Results",
+              "figure_or_table": null
+            },
+            "supports_aspect": "full_assertion"
+          }
+        ],
+        "attributed_source": {
+          "source_id": "doi:10.1000/example.nanopub.2025",
+          "doi": "10.1000/example.nanopub.2025",
+          "title": "Compliant Interdigital Electroadhesive Footpads for Wall-Climbing Robots (Example Only Excerpt)",
+          "authors": [
+            "Alice Chen",
+            "Bob Li",
+            "Carol Zhang"
+          ],
+          "year": 2025,
+          "version": "source-v1",
+          "cited_work_reference": null
+        }
+      },
+      "pubinfo": {
+        "created_at": "2026-12-08T00:00:00Z",
+        "creator": "nanopublication-builder",
+        "skill_version": "1.0.0",
+        "license": "CC-BY-4.0",
+        "supersedes": null,
+        "review_status": "verified"
+      }
+    },
+    {
+      "np_id": "NP-0013",
+      "uri": "https://purl.org/nanopub/temp/bohr-np/NP-0013",
+      "head": {
+        "np_uri": "https://purl.org/nanopub/temp/bohr-np/NP-0013",
+        "assertion_graph": "#assertion",
+        "provenance_graph": "#provenance",
+        "pubinfo_graph": "#pubinfo"
+      },
+      "assertion": {
+        "assertion_id": "NP-0013-A1",
+        "statement": "Increasing excitation frequency from 1 Hz to 20 Hz has no significant effect on steady-state normal adhesion force on painted drywall",
+        "epistemic_status": "asserted",
+        "subject": {
+          "label": "excitation frequency (1 Hz to 20 Hz)",
+          "entity_type": "parameter_or_variable",
+          "identifier": "local:np-0013-subj"
+        },
+        "predicate": {
+          "id": "has_no_significant_effect_on",
+          "uri": "https://purl.org/nanopub/vocab/scipred#hasNoSignificantEffectOn",
+          "polarity": "neutral",
+          "direction": "forward",
+          "surface_form": "has no significant effect on"
+        },
+        "object": {
+          "label": "steady-state normal adhesion force",
+          "entity_type": "performance_metric",
+          "identifier": "local:np-0013-obj",
+          "quantification": {
+            "operator": "<",
+            "value": 3.0,
+            "min_value": null,
+            "max_value": null,
+            "unit": "%",
+            "raw_text": "variance < 3%"
+          }
+        },
+        "conditions_and_scope": {
+          "scope_type": "conditional",
+          "conditions": [
+            "painted drywall substrate",
+            "1 Hz to 20 Hz frequency range"
+          ],
+          "material_or_domain": "steady-state normal force",
+          "limitations": "Only validated within 1-20 Hz on painted drywall"
+        }
+      },
+      "provenance": {
+        "evidence_type": "direct_evidence",
+        "confidence": "high",
+        "confidence_score": 0.95,
+        "confidence_rationale": "Direct null-effect observation in PAS-0006.S2.",
+        "extraction_method": "passage_grounded_atomic_decomposition",
+        "evidence_bindings": [
+          {
+            "evidence_id": "EV-0013",
+            "passage_id": "PAS-0006",
+            "sentence_ids": [
+              "PAS-0006.S2"
+            ],
+            "evidence_quote": "On painted drywall, increasing the excitation frequency from 1 Hz to 20 Hz has no significant effect on steady-state normal adhesion force (variance < 3%).",
+            "locator": {
+              "source_file": "source_paper_excerpt.md",
+              "locator_type": "text_section_lines",
+              "pdf_page": null,
+              "section": "3. Experimental Setup and Quantitative Results",
+              "figure_or_table": null
+            },
+            "supports_aspect": "full_assertion"
+          }
+        ],
+        "attributed_source": {
+          "source_id": "doi:10.1000/example.nanopub.2025",
+          "doi": "10.1000/example.nanopub.2025",
+          "title": "Compliant Interdigital Electroadhesive Footpads for Wall-Climbing Robots (Example Only Excerpt)",
+          "authors": [
+            "Alice Chen",
+            "Bob Li",
+            "Carol Zhang"
+          ],
+          "year": 2025,
+          "version": "source-v1",
+          "cited_work_reference": null
+        }
+      },
+      "pubinfo": {
+        "created_at": "2026-12-08T00:00:00Z",
+        "creator": "nanopublication-builder",
+        "skill_version": "1.0.0",
+        "license": "CC-BY-4.0",
+        "supersedes": null,
+        "review_status": "verified"
+      }
+    },
+    {
+      "np_id": "NP-0014",
+      "uri": "https://purl.org/nanopub/temp/bohr-np/NP-0014",
+      "head": {
+        "np_uri": "https://purl.org/nanopub/temp/bohr-np/NP-0014",
+        "assertion_graph": "#assertion",
+        "provenance_graph": "#provenance",
+        "pubinfo_graph": "#pubinfo"
+      },
+      "assertion": {
+        "assertion_id": "NP-0014-A1",
+        "statement": "The Maxwell stress analytical model approximates measured shear force within 6.5% error from 1.5 kV to 3.0 kV on clean acrylic",
+        "epistemic_status": "asserted",
+        "subject": {
+          "label": "Maxwell stress analytical model",
+          "entity_type": "theoretical_model",
+          "identifier": "local:np-0014-subj"
+        },
+        "predicate": {
+          "id": "approximates",
+          "uri": "https://purl.org/nanopub/vocab/scipred#approximates",
+          "polarity": "positive",
+          "direction": "forward",
+          "surface_form": "approximates"
+        },
+        "object": {
+          "label": "measured shear force (within 6.5% error)",
+          "entity_type": "performance_metric",
+          "identifier": "local:np-0014-obj",
+          "quantification": {
+            "operator": "<=",
+            "value": 6.5,
+            "min_value": null,
+            "max_value": null,
+            "unit": "%",
+            "raw_text": "6.5%"
+          }
+        },
+        "conditions_and_scope": {
+          "scope_type": "conditional",
+          "conditions": [
+            "voltages between 1.5 kV and 3.0 kV",
+            "clean acrylic substrate"
+          ],
+          "material_or_domain": "analytical force modeling",
+          "limitations": "Accuracy holds only up to 3.0 kV"
+        }
+      },
+      "provenance": {
+        "evidence_type": "direct_evidence",
+        "confidence": "high",
+        "confidence_score": 0.94,
+        "confidence_rationale": "Model validation error bound stated in PAS-0007.S1.",
+        "extraction_method": "passage_grounded_atomic_decomposition",
+        "evidence_bindings": [
+          {
+            "evidence_id": "EV-0014",
+            "passage_id": "PAS-0007",
+            "sentence_ids": [
+              "PAS-0007.S1"
+            ],
+            "evidence_quote": "The Maxwell stress analytical model approximates the measured shear force within 6.5% error across voltages between 1.5 kV and 3.0 kV on clean acrylic.",
+            "locator": {
+              "source_file": "source_paper_excerpt.md",
+              "locator_type": "text_section_lines",
+              "pdf_page": null,
+              "section": "4. Analytical Model and Limitations",
+              "figure_or_table": null
+            },
+            "supports_aspect": "full_assertion"
+          }
+        ],
+        "attributed_source": {
+          "source_id": "doi:10.1000/example.nanopub.2025",
+          "doi": "10.1000/example.nanopub.2025",
+          "title": "Compliant Interdigital Electroadhesive Footpads for Wall-Climbing Robots (Example Only Excerpt)",
+          "authors": [
+            "Alice Chen",
+            "Bob Li",
+            "Carol Zhang"
+          ],
+          "year": 2025,
+          "version": "source-v1",
+          "cited_work_reference": null
+        }
+      },
+      "pubinfo": {
+        "created_at": "2026-12-08T00:00:00Z",
+        "creator": "nanopublication-builder",
+        "skill_version": "1.0.0",
+        "license": "CC-BY-4.0",
+        "supersedes": null,
+        "review_status": "verified"
+      }
+    },
+    {
+      "np_id": "NP-0015",
+      "uri": "https://purl.org/nanopub/temp/bohr-np/NP-0015",
+      "head": {
+        "np_uri": "https://purl.org/nanopub/temp/bohr-np/NP-0015",
+        "assertion_graph": "#assertion",
+        "provenance_graph": "#provenance",
+        "pubinfo_graph": "#pubinfo"
+      },
+      "assertion": {
+        "assertion_id": "NP-0015-A1",
+        "statement": "Above 3.5 kV, the Maxwell stress analytical model deviates from experimental force curves due to air-gap corona saturation",
+        "epistemic_status": "asserted",
+        "subject": {
+          "label": "Maxwell stress analytical model",
+          "entity_type": "theoretical_model",
+          "identifier": "local:np-0015-subj"
+        },
+        "predicate": {
+          "id": "deviates_from",
+          "uri": "https://purl.org/nanopub/vocab/scipred#deviatesFrom",
+          "polarity": "negative",
+          "direction": "symmetric",
+          "surface_form": "deviates from"
+        },
+        "object": {
+          "label": "experimental force curves",
+          "entity_type": "dataset_or_benchmark",
+          "identifier": "local:np-0015-obj",
+          "quantification": null
+        },
+        "conditions_and_scope": {
+          "scope_type": "conditional",
+          "conditions": [
+            "voltage above 3.5 kV",
+            "air-gap corona saturation"
+          ],
+          "material_or_domain": "analytical force modeling",
+          "limitations": "Model invalid above 3.5 kV saturation regime"
+        }
+      },
+      "provenance": {
+        "evidence_type": "indirect_inference",
+        "confidence": "medium",
+        "confidence_score": 0.86,
+        "confidence_rationale": "Physical mechanism explanation (air-gap corona saturation) in PAS-0007.S2.",
+        "extraction_method": "passage_grounded_atomic_decomposition",
+        "evidence_bindings": [
+          {
+            "evidence_id": "EV-0015",
+            "passage_id": "PAS-0007",
+            "sentence_ids": [
+              "PAS-0007.S2"
+            ],
+            "evidence_quote": "Above 3.5 kV, the Maxwell stress analytical model deviates from experimental force curves due to air-gap corona saturation.",
+            "locator": {
+              "source_file": "source_paper_excerpt.md",
+              "locator_type": "text_section_lines",
+              "pdf_page": null,
+              "section": "4. Analytical Model and Limitations",
+              "figure_or_table": null
+            },
+            "supports_aspect": "full_assertion"
+          }
+        ],
+        "attributed_source": {
+          "source_id": "doi:10.1000/example.nanopub.2025",
+          "doi": "10.1000/example.nanopub.2025",
+          "title": "Compliant Interdigital Electroadhesive Footpads for Wall-Climbing Robots (Example Only Excerpt)",
+          "authors": [
+            "Alice Chen",
+            "Bob Li",
+            "Carol Zhang"
+          ],
+          "year": 2025,
+          "version": "source-v1",
+          "cited_work_reference": null
+        }
+      },
+      "pubinfo": {
+        "created_at": "2026-12-08T00:00:00Z",
+        "creator": "nanopublication-builder",
+        "skill_version": "1.0.0",
+        "license": "CC-BY-4.0",
+        "supersedes": null,
+        "review_status": "verified"
+      }
+    },
+    {
+      "np_id": "NP-0016",
+      "uri": "https://purl.org/nanopub/temp/bohr-np/NP-0016",
+      "head": {
+        "np_uri": "https://purl.org/nanopub/temp/bohr-np/NP-0016",
+        "assertion_graph": "#assertion",
+        "provenance_graph": "#provenance",
+        "pubinfo_graph": "#pubinfo"
+      },
+      "assertion": {
+        "assertion_id": "NP-0016-A1",
+        "statement": "The copper-polyimide pad operates reliably under dry conditions below 55% RH on smooth glass and painted wood",
+        "epistemic_status": "asserted",
+        "subject": {
+          "label": "copper-polyimide pad",
+          "entity_type": "system_or_device",
+          "identifier": "local:np-0016-subj"
+        },
+        "predicate": {
+          "id": "operates_reliably_under",
+          "uri": "https://purl.org/nanopub/vocab/scipred#operatesReliablyUnder",
+          "polarity": "positive",
+          "direction": "forward",
+          "surface_form": "operates reliably under"
+        },
+        "object": {
+          "label": "dry conditions below 55% RH",
+          "entity_type": "condition_or_regime",
+          "identifier": "local:np-0016-obj",
+          "quantification": {
+            "operator": "<",
+            "value": 55.0,
+            "min_value": null,
+            "max_value": null,
+            "unit": "%",
+            "raw_text": "55% RH"
+          }
+        },
+        "conditions_and_scope": {
+          "scope_type": "conditional",
+          "conditions": [
+            "smooth glass and painted wood",
+            "relative humidity < 55% RH"
+          ],
+          "material_or_domain": "copper-polyimide pad",
+          "limitations": "Restricted to dry smooth substrates"
+        }
+      },
+      "provenance": {
+        "evidence_type": "direct_evidence",
+        "confidence": "high",
+        "confidence_score": 0.95,
+        "confidence_rationale": "Explicit reliability regime stated in PAS-0008.S1.",
+        "extraction_method": "passage_grounded_atomic_decomposition",
+        "evidence_bindings": [
+          {
+            "evidence_id": "EV-0016",
+            "passage_id": "PAS-0008",
+            "sentence_ids": [
+              "PAS-0008.S1"
+            ],
+            "evidence_quote": "The copper-polyimide pad operates reliably under dry conditions below 55% RH on smooth glass and painted wood.",
+            "locator": {
+              "source_file": "source_paper_excerpt.md",
+              "locator_type": "text_section_lines",
+              "pdf_page": null,
+              "section": "4. Analytical Model and Limitations",
+              "figure_or_table": null
+            },
+            "supports_aspect": "full_assertion"
+          }
+        ],
+        "attributed_source": {
+          "source_id": "doi:10.1000/example.nanopub.2025",
+          "doi": "10.1000/example.nanopub.2025",
+          "title": "Compliant Interdigital Electroadhesive Footpads for Wall-Climbing Robots (Example Only Excerpt)",
+          "authors": [
+            "Alice Chen",
+            "Bob Li",
+            "Carol Zhang"
+          ],
+          "year": 2025,
+          "version": "source-v1",
+          "cited_work_reference": null
+        }
+      },
+      "pubinfo": {
+        "created_at": "2026-12-08T00:00:00Z",
+        "creator": "nanopublication-builder",
+        "skill_version": "1.0.0",
+        "license": "CC-BY-4.0",
+        "supersedes": null,
+        "review_status": "verified"
+      }
+    },
+    {
+      "np_id": "NP-0017",
+      "uri": "https://purl.org/nanopub/temp/bohr-np/NP-0017",
+      "head": {
+        "np_uri": "https://purl.org/nanopub/temp/bohr-np/NP-0017",
+        "assertion_graph": "#assertion",
+        "provenance_graph": "#provenance",
+        "pubinfo_graph": "#pubinfo"
+      },
+      "assertion": {
+        "assertion_id": "NP-0017-A1",
+        "statement": "The copper-polyimide pad fails under high-humidity dusty conditions (>80% RH) above 3.8 kV",
+        "epistemic_status": "asserted",
+        "subject": {
+          "label": "copper-polyimide pad",
+          "entity_type": "system_or_device",
+          "identifier": "local:np-0017-subj"
+        },
+        "predicate": {
+          "id": "fails_under",
+          "uri": "https://purl.org/nanopub/vocab/scipred#failsUnder",
+          "polarity": "negative",
+          "direction": "forward",
+          "surface_form": "fails under"
+        },
+        "object": {
+          "label": "high-humidity dusty conditions (>80% RH, >3.8 kV)",
+          "entity_type": "condition_or_regime",
+          "identifier": "local:np-0017-obj",
+          "quantification": {
+            "operator": ">",
+            "value": 80.0,
+            "min_value": null,
+            "max_value": null,
+            "unit": "%",
+            "raw_text": ">80% RH"
+          }
+        },
+        "conditions_and_scope": {
+          "scope_type": "conditional",
+          "conditions": [
+            ">80% RH dusty environment",
+            "voltage above 3.8 kV"
+          ],
+          "material_or_domain": "copper-polyimide pad",
+          "limitations": "Surface leakage breakdown boundary"
+        }
+      },
+      "provenance": {
+        "evidence_type": "direct_evidence",
+        "confidence": "high",
+        "confidence_score": 0.95,
+        "confidence_rationale": "Explicit failure boundary condition stated in PAS-0008.S2.",
+        "extraction_method": "passage_grounded_atomic_decomposition",
+        "evidence_bindings": [
+          {
+            "evidence_id": "EV-0017",
+            "passage_id": "PAS-0008",
+            "sentence_ids": [
+              "PAS-0008.S2"
+            ],
+            "evidence_quote": "the pad fails under high-humidity dusty conditions (>80% RH) due to surface leakage breakdown above 3.8 kV.",
+            "locator": {
+              "source_file": "source_paper_excerpt.md",
+              "locator_type": "text_section_lines",
+              "pdf_page": null,
+              "section": "4. Analytical Model and Limitations",
+              "figure_or_table": null
+            },
+            "supports_aspect": "full_assertion"
+          }
+        ],
+        "attributed_source": {
+          "source_id": "doi:10.1000/example.nanopub.2025",
+          "doi": "10.1000/example.nanopub.2025",
+          "title": "Compliant Interdigital Electroadhesive Footpads for Wall-Climbing Robots (Example Only Excerpt)",
+          "authors": [
+            "Alice Chen",
+            "Bob Li",
+            "Carol Zhang"
+          ],
+          "year": 2025,
+          "version": "source-v1",
+          "cited_work_reference": null
+        }
+      },
+      "pubinfo": {
+        "created_at": "2026-12-08T00:00:00Z",
+        "creator": "nanopublication-builder",
+        "skill_version": "1.0.0",
+        "license": "CC-BY-4.0",
+        "supersedes": null,
+        "review_status": "verified"
+      }
+    },
+    {
+      "np_id": "NP-0018",
+      "uri": "https://purl.org/nanopub/temp/bohr-np/NP-0018",
+      "head": {
+        "np_uri": "https://purl.org/nanopub/temp/bohr-np/NP-0018",
+        "assertion_graph": "#assertion",
+        "provenance_graph": "#provenance",
+        "pubinfo_graph": "#pubinfo"
+      },
+      "assertion": {
+        "assertion_id": "NP-0018-A1",
+        "statement": "Increasing ambient relative humidity above 75% inhibits stable electrostatic clamping",
+        "epistemic_status": "asserted",
+        "subject": {
+          "label": "ambient relative humidity > 75%",
+          "entity_type": "condition_or_regime",
+          "identifier": "local:np-0018-subj"
+        },
+        "predicate": {
+          "id": "inhibits",
+          "uri": "https://purl.org/nanopub/vocab/scipred#inhibits",
+          "polarity": "negative",
+          "direction": "forward",
+          "surface_form": "inhibits"
+        },
+        "object": {
+          "label": "stable electrostatic clamping",
+          "entity_type": "phenomenon_or_process",
+          "identifier": "local:np-0018-obj",
+          "quantification": {
+            "operator": ">",
+            "value": 75.0,
+            "min_value": null,
+            "max_value": null,
+            "unit": "%",
+            "raw_text": "75%"
+          }
+        },
+        "conditions_and_scope": {
+          "scope_type": "conditional",
+          "conditions": [
+            "ambient relative humidity > 75%"
+          ],
+          "material_or_domain": "electrostatic clamping",
+          "limitations": "Driven by rapid surface charge dissipation"
+        }
+      },
+      "provenance": {
+        "evidence_type": "indirect_inference",
+        "confidence": "medium",
+        "confidence_score": 0.87,
+        "confidence_rationale": "Mechanistic link from surface charge dissipation to clamping inhibition in PAS-0008.S3.",
+        "extraction_method": "passage_grounded_atomic_decomposition",
+        "evidence_bindings": [
+          {
+            "evidence_id": "EV-0018",
+            "passage_id": "PAS-0008",
+            "sentence_ids": [
+              "PAS-0008.S3"
+            ],
+            "evidence_quote": "Increasing ambient relative humidity above 75% causes rapid surface charge dissipation and inhibits stable clamping.",
+            "locator": {
+              "source_file": "source_paper_excerpt.md",
+              "locator_type": "text_section_lines",
+              "pdf_page": null,
+              "section": "4. Analytical Model and Limitations",
+              "figure_or_table": null
+            },
+            "supports_aspect": "full_assertion"
+          }
+        ],
+        "attributed_source": {
+          "source_id": "doi:10.1000/example.nanopub.2025",
+          "doi": "10.1000/example.nanopub.2025",
+          "title": "Compliant Interdigital Electroadhesive Footpads for Wall-Climbing Robots (Example Only Excerpt)",
+          "authors": [
+            "Alice Chen",
+            "Bob Li",
+            "Carol Zhang"
+          ],
+          "year": 2025,
+          "version": "source-v1",
+          "cited_work_reference": null
+        }
+      },
+      "pubinfo": {
+        "created_at": "2026-12-08T00:00:00Z",
+        "creator": "nanopublication-builder",
+        "skill_version": "1.0.0",
+        "license": "CC-BY-4.0",
+        "supersedes": null,
+        "review_status": "verified"
+      }
+    },
+    {
+      "np_id": "NP-0019",
+      "uri": "https://purl.org/nanopub/temp/bohr-np/NP-0019",
+      "head": {
+        "np_uri": "https://purl.org/nanopub/temp/bohr-np/NP-0019",
+        "assertion_graph": "#assertion",
+        "provenance_graph": "#provenance",
+        "pubinfo_graph": "#pubinfo"
+      },
+      "assertion": {
+        "assertion_id": "NP-0019-A1",
+        "statement": "Cyclic fatigue testing beyond 10,000 attachment cycles promotes micro-delamination at the electrode edge",
+        "epistemic_status": "asserted",
+        "subject": {
+          "label": "cyclic fatigue testing (>10,000 cycles)",
+          "entity_type": "condition_or_regime",
+          "identifier": "local:np-0019-subj"
+        },
+        "predicate": {
+          "id": "promotes",
+          "uri": "https://purl.org/nanopub/vocab/scipred#promotes",
+          "polarity": "positive",
+          "direction": "forward",
+          "surface_form": "promotes"
+        },
+        "object": {
+          "label": "micro-delamination at the electrode edge",
+          "entity_type": "phenomenon_or_process",
+          "identifier": "local:np-0019-obj",
+          "quantification": {
+            "operator": ">",
+            "value": 10000.0,
+            "min_value": null,
+            "max_value": null,
+            "unit": "cycles",
+            "raw_text": "10,000 cycles"
+          }
+        },
+        "conditions_and_scope": {
+          "scope_type": "conditional",
+          "conditions": [
+            "> 10,000 attachment cycles"
+          ],
+          "material_or_domain": "electrode-dielectric interface",
+          "limitations": "Long-term mechanical durability boundary"
+        }
+      },
+      "provenance": {
+        "evidence_type": "direct_evidence",
+        "confidence": "high",
+        "confidence_score": 0.93,
+        "confidence_rationale": "Cyclic durability observation in PAS-0008.S4.",
+        "extraction_method": "passage_grounded_atomic_decomposition",
+        "evidence_bindings": [
+          {
+            "evidence_id": "EV-0019",
+            "passage_id": "PAS-0008",
+            "sentence_ids": [
+              "PAS-0008.S4"
+            ],
+            "evidence_quote": "cyclic fatigue testing beyond 10,000 attachment cycles promotes micro-delamination at the electrode edge",
+            "locator": {
+              "source_file": "source_paper_excerpt.md",
+              "locator_type": "text_section_lines",
+              "pdf_page": null,
+              "section": "4. Analytical Model and Limitations",
+              "figure_or_table": null
+            },
+            "supports_aspect": "full_assertion"
+          }
+        ],
+        "attributed_source": {
+          "source_id": "doi:10.1000/example.nanopub.2025",
+          "doi": "10.1000/example.nanopub.2025",
+          "title": "Compliant Interdigital Electroadhesive Footpads for Wall-Climbing Robots (Example Only Excerpt)",
+          "authors": [
+            "Alice Chen",
+            "Bob Li",
+            "Carol Zhang"
+          ],
+          "year": 2025,
+          "version": "source-v1",
+          "cited_work_reference": null
+        }
+      },
+      "pubinfo": {
+        "created_at": "2026-12-08T00:00:00Z",
+        "creator": "nanopublication-builder",
+        "skill_version": "1.0.0",
+        "license": "CC-BY-4.0",
+        "supersedes": null,
+        "review_status": "verified"
+      }
+    },
+    {
+      "np_id": "NP-0020",
+      "uri": "https://purl.org/nanopub/temp/bohr-np/NP-0020",
+      "head": {
+        "np_uri": "https://purl.org/nanopub/temp/bohr-np/NP-0020",
+        "assertion_graph": "#assertion",
+        "provenance_graph": "#provenance",
+        "pubinfo_graph": "#pubinfo"
+      },
+      "assertion": {
+        "assertion_id": "NP-0020-A1",
+        "statement": "Steady-state shear adhesion depends on substrate permittivity",
+        "epistemic_status": "asserted",
+        "subject": {
+          "label": "steady-state shear adhesion",
+          "entity_type": "performance_metric",
+          "identifier": "local:np-0020-subj"
+        },
+        "predicate": {
+          "id": "depends_on",
+          "uri": "https://purl.org/nanopub/vocab/scipred#dependsOn",
+          "polarity": "positive",
+          "direction": "forward",
+          "surface_form": "depends on"
+        },
+        "object": {
+          "label": "substrate permittivity",
+          "entity_type": "parameter_or_variable",
+          "identifier": "local:np-0020-obj",
+          "quantification": null
+        },
+        "conditions_and_scope": {
+          "scope_type": "domain_bounded",
+          "conditions": [
+            "steady-state clamping regime"
+          ],
+          "material_or_domain": "wall substrate interaction",
+          "limitations": "Material permittivity governing factor"
+        }
+      },
+      "provenance": {
+        "evidence_type": "direct_evidence",
+        "confidence": "high",
+        "confidence_score": 0.92,
+        "confidence_rationale": "Direct dependency statement extracted from second clause of PAS-0008.S4.",
+        "extraction_method": "passage_grounded_atomic_decomposition",
+        "evidence_bindings": [
+          {
+            "evidence_id": "EV-0020",
+            "passage_id": "PAS-0008",
+            "sentence_ids": [
+              "PAS-0008.S4"
+            ],
+            "evidence_quote": "steady-state shear adhesion depends on substrate permittivity.",
+            "locator": {
+              "source_file": "source_paper_excerpt.md",
+              "locator_type": "text_section_lines",
+              "pdf_page": null,
+              "section": "4. Analytical Model and Limitations",
+              "figure_or_table": null
+            },
+            "supports_aspect": "full_assertion"
+          }
+        ],
+        "attributed_source": {
+          "source_id": "doi:10.1000/example.nanopub.2025",
+          "doi": "10.1000/example.nanopub.2025",
+          "title": "Compliant Interdigital Electroadhesive Footpads for Wall-Climbing Robots (Example Only Excerpt)",
+          "authors": [
+            "Alice Chen",
+            "Bob Li",
+            "Carol Zhang"
+          ],
+          "year": 2025,
+          "version": "source-v1",
+          "cited_work_reference": null
+        }
+      },
+      "pubinfo": {
+        "created_at": "2026-12-08T00:00:00Z",
+        "creator": "nanopublication-builder",
+        "skill_version": "1.0.0",
+        "license": "CC-BY-4.0",
+        "supersedes": null,
+        "review_status": "verified"
+      }
+    }
+  ],
+  "unresolved_or_rejected_claims": [
+    {
+      "item_id": "UNRES-0001",
+      "topic_or_question": "Long-term outdoor UV aging degradation rate over 6 months",
+      "status": "unreported_in_source",
+      "reason": "Explicitly stated as not reported in Section 4 (PAS-0008.S5).",
+      "checked_passage_ids": [
+        "PAS-0008"
+      ],
+      "manual_takeover_hint": "Do not extrapolate outdoor UV stability; requires external accelerated aging data."
+    }
+  ]
+}

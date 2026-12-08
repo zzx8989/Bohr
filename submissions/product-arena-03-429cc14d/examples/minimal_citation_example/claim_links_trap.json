@@ -1,0 +1,11 @@
+{
+  "links": [
+    {
+      "claim_id": "C-TRAP",
+      "claim_text": "Soft wall-climbing robot speed is 0.75 body length/s.",
+      "ref_id": "REF-002",
+      "support_verdict": "topic_mismatch",
+      "rationale": "REF-002 is about ceramic electrostatic chucks, not soft DEA wall-climbing robots."
+    }
+  ]
+}

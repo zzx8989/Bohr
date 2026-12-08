@@ -1,0 +1,37 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[UTF8]{ctex}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{graphicx}
+\usepackage[hidelinks]{hyperref}
+\usepackage[nameinlink]{cleveref}
+
+\title{Scientific Manuscript Template}
+\author{Author Name}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Concise abstract grounded in verified experimental measurements.
+\end{abstract}
+
+\section{Method and Experiments}
+As shown in \cref{tab:params}, parameters follow exact experimental logs.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Verified experimental parameters.}
+  \label{tab:params}
+  \begin{tabularx}{\linewidth}{l l X}
+    \toprule
+    Parameter & Value & Source \\
+    \midrule
+    Excitation voltage $V_0$ & $3.0\text{ kV}$ & \texttt{rig\_config.yaml} \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\end{document}

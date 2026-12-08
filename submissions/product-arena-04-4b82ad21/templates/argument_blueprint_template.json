@@ -1,0 +1,28 @@
+{
+  "taxonomy_groups": [
+    {
+      "group_id": "ROUTE-1",
+      "group_name": "Technical Route A",
+      "comparison_dimensions": ["substrate_adaptability", "adhesion_mechanism", "power_and_release"],
+      "lit_ids": ["LIT-001", "LIT-002"],
+      "shared_limitations": "Specific shared bottleneck supported by LIT-001 and LIT-002."
+    }
+  ],
+  "research_gaps": [
+    {
+      "gap_id": "GAP-01",
+      "statement": "Explicit gap derived from route limitations.",
+      "derived_from_lit_ids": ["LIT-001", "LIT-002"],
+      "is_author_judgment": false,
+      "addressed_by_own_ids": ["OWN-001"]
+    }
+  ],
+  "contributions": [
+    {
+      "contrib_id": "C1",
+      "claim": "Specific contribution grounded in actual method/experiments.",
+      "grounded_own_ids": ["OWN-001", "OWN-002"],
+      "figure_or_table_refs": ["Table 1"]
+    }
+  ]
+}

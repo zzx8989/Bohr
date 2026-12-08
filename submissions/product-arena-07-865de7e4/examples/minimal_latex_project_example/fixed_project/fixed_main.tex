@@ -1,0 +1,41 @@
+\documentclass[11pt]{article}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{graphicx}
+\usepackage[hidelinks]{hyperref}
+\usepackage[nameinlink]{cleveref}
+
+\title{Compliant Electroadhesive Footpad Characterization}
+\author{Example Author}
+
+\begin{document}
+\maketitle
+
+\section{Method and Experiments}
+\label{sec:methods}
+Parameters were loaded from \texttt{rig\_config.yaml} and evaluated in \cref{tab:params} \cite{gu2018soft,liu2013ec}.
+The normal electrostatic pressure $P_n$ is modeled as:
+\begin{equation}
+  \label{eq:pressure}
+  P_n = \frac{1}{2}\varepsilon_0 \varepsilon_r E^2
+\end{equation}
+where \cref{eq:pressure} holds under dry conditions ($< 55\%$ RH).
+
+\begin{table}[htbp]
+  \centering
+  \caption{Verified experimental parameters.}
+  \label{tab:params}
+  \begin{tabularx}{\linewidth}{l l l X}
+    \toprule
+    Parameter & Value & Unit & Source \\
+    \midrule
+    Excitation voltage $V_0$ & $3.0$ & kV & \texttt{rig\_config.yaml} \\
+    Shear pressure $\tau$ & $15.8$ & kPa & \texttt{adhesion\_trials.csv} \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\bibliographystyle{plain}
+\bibliography{refs}
+\end{document}
