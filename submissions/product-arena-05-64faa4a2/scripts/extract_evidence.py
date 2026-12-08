@@ -381,9 +381,10 @@ class EvidenceCollector:
     def scan_directory(self, directory: Path) -> None:
         if not directory.exists():
             return
+        skip_names = {"task.md", "skill.md", "submission.md", "readme.md", "github_url.txt", "result.json", "evidence_inventory.json", "audit_report.json", "audit_report.md", "clarification_checklist.md"}
         files = sorted(
             p for p in directory.rglob("*")
-            if p.is_file() and not any(part in SKIP_DIRS for part in p.parts)
+            if p.is_file() and not any(part in SKIP_DIRS for part in p.parts) and p.name.lower() not in skip_names
         )
         for path in files:
             self.process_file(path)

@@ -32,12 +32,14 @@ description: >-
 ## 3. 依赖与路径约定
 
 - **Python 环境**：Python 3.9+（**全部脚本仅使用 Python 标准库**，零第三方 `pip` 依赖）。
-- **路径规则**：设 `<SKILL_DIR>` 为本 `SKILL.md` 所在目录（Harbor 中为 `/skills/weekly-skill`）。脚本内已设 `sys.dont_write_bytecode = True`，运行无 `__pycache__` 污染。
+- **路径规则**：设 `<SKILL_DIR>` 为当前读取到本 `SKILL.md` 所在的真实目录（可能位于 `/skills/weekly-skill`、`/app/submission` 或 `.dsh/skills/academic-language-polisher`），**无需先通读 `.py` 源码实现**——直接按以下 4 步命令行执行并确保 `/app/output/result.json` 保留 `/input/case.json` 全部 `output_contract` 字段与 `case_id`。
 
-## 4. 标准执行流程（4-Step Closed-Loop Workflow）
+## 4. 标准执行流程（4-Step Fast Closed-Loop Workflow）
+
+> **预算保护策略（64 请求 / 900 秒限制）**：对于长稿件（`> 25` 句），建议在步骤 2 通过简短 Python 批处理脚本按句号/ID 填充 `/app/work/polish_ledger.json`（无需修改的句子自动保持 `action: "unchanged"`），并分批尽早运行步骤 3–4 早存 `/app/output/` 全部产物与 `result.json`。
 
 ### 步骤 1：预扫描冻结锚点与语域诊断
-读取 `/input/case.json`、`task.md` 及 `<SKILL_DIR>/references/register_and_hedging_guide.md` 后运行：
+读取 `/input/case.json` 与 `task.md` 后直接运行：
 ```bash
 python -B "<SKILL_DIR>/scripts/pre_scan_manuscript.py" \
   --input /input/<manuscript> \

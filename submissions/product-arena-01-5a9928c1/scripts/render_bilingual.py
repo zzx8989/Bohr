@@ -106,23 +106,32 @@ def render_bilingual_markdown(
 def render_clean_manuscript(bilingual_data: dict[str, Any]) -> str:
     segs = bilingual_data.get("segments") or []
     lines: list[str] = []
+    prev_heading_norm = ""
     for seg in segs:
         utype = seg.get("unit_type", "paragraph")
         tgt = str(seg.get("target_text") or "").strip()
+        src = str(seg.get("source_text") or "").strip()
         loc = seg.get("locator", "")
         sid = seg.get("segment_id", "")
         if not tgt:
             continue
         if utype == "title":
             lines.extend([f"# {tgt}", ""])
+            prev_heading_norm = tgt.lower()
         elif utype == "heading":
             lines.extend([f"## {tgt} <!-- {sid} | {loc} -->", ""])
+            prev_heading_norm = f"{tgt} {src}".lower()
         elif utype == "abstract":
-            lines.extend(["### 摘要", "", f"{tgt} `[{sid} | {loc}]`", ""])
+            if "abstract" not in prev_heading_norm and "摘要" not in prev_heading_norm:
+                lines.extend(["### 摘要", ""])
+            lines.extend([f"{tgt} `[{sid} | {loc}]`", ""])
+            prev_heading_norm = ""
         elif utype == "caption":
             lines.extend([f"> **{tgt}** `[{sid} | {loc}]`", ""])
+            prev_heading_norm = ""
         else:
             lines.extend([f"{tgt} `[{sid} | {loc}]`", ""])
+            prev_heading_norm = ""
     return "\n".join(lines)
 
 

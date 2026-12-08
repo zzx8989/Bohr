@@ -37,12 +37,12 @@ description: >-
 
 - **Python 环境**：Python 3.9+（**核心探测、多文件静态 AST、`.log`/`.blg` 根因解析、多轮编译编排与组装脚本仅使用 Python 标准库**）。
 - **外部 TeX 工具（按环境自适应）**：`pdflatex`、`xelatex`、`lualatex`、`bibtex`、`biber`、`pdftoppm`/`fitz`。无编译器时自动降级为静态深度校验并诚实标记 `static_verified_compiler_unavailable`，绝不伪造编译成功。
-- **路径规则**：设 `<SKILL_DIR>` 为本 `SKILL.md` 所在目录（Harbor 中为 `/skills/weekly-skill`）。
+- **路径规则**：设 `<SKILL_DIR>` 为当前读取到本 `SKILL.md` 所在的真实目录（可能位于 `/skills/weekly-skill`、`/app/submission` 或 `.dsh/skills/latex-writing-and-compilation`），**无需先通读 `.py` 源码或整本参考错误目录**——直接按以下 4 步命令行执行即可节约请求轮数。
 
-## 4. 标准执行流程（4-Step Closed-Loop Workflow）
+## 4. 标准执行流程（4-Step Fast Closed-Loop Workflow）
 
 ### 步骤 1：探测 TeX 发行版与字体/渲染能力
-读取 `/input/case.json`、`task.md` 及 `<SKILL_DIR>/references/latex_error_catalog_and_fixes.md` 后运行：
+读取 `/input/case.json` 与 `task.md` 后直接运行：
 ```bash
 python -B "<SKILL_DIR>/scripts/probe_tex_env.py" --out /app/work/tex_env.json
 ```

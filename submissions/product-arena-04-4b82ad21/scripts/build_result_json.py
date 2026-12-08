@@ -96,9 +96,12 @@ def main() -> int:
         "intro_audit_md": existing_posix(args.audit_md),
     }
 
+    own_facts = cat_data.get("own_work_facts") or []
+    verified_own_cnt = sum(1 for item in own_facts if item.get("status") == "verified_fact")
+    pending_own_cnt = sum(1 for item in own_facts if item.get("status") != "verified_fact")
     summary_text = (
         f"Drafted taxonomy-grouped Introduction & Related Work ({len(draft_text)} chars) grounded in "
-        f"{len(cat_data.get('own_work_facts') or [])} own-work facts and "
+        f"{verified_own_cnt} verified own-work facts ({pending_own_cnt} planned/pending excluded) and "
         f"{metrics.get('cited_literature_count', 0)}/{metrics.get('readable_corpus_count', 0)} verified literature records. "
         f"Pillars={audit_data.get('pillar_status', {})}, hallucinated_citations={metrics.get('hallucinated_or_unverified_citations', 0)}."
     )

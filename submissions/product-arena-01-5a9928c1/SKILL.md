@@ -35,15 +35,19 @@ description: >-
 
 ## 3. 依赖与路径约定
 
-- **Python 环境**：Python 3.9+（核心切分、术语抽取、四维审计与渲染脚本**仅使用 Python 标准库**；读取真实 `.pdf` 时优先调用环境预装 `fitz` 或 `pypdf`，无 PDF 解析库或扫描加密时诚实写入 `source_boundaries`）。
-- **路径规则**：设 `<SKILL_DIR>` 为本 `SKILL.md` 所在目录（Harbor 中为 `/skills/weekly-skill`）。所有脚本、规范与模板均以 `<SKILL_DIR>` 拼接相对路径。
+- **Python 环境**：Python 3.9+（核心切分、术语抽取、批量填充、四维审计与渲染脚本**仅使用 Python 标准库**；读取真实 `.pdf` 时优先调用环境预装 `fitz` 或 `pypdf`，无 PDF 解析库或扫描加密时诚实写入 `source_boundaries`）。
+- **路径规则**：设 `<SKILL_DIR>` 为当前读取到本 `SKILL.md` 所在的真实目录（可能位于 `/skills/weekly-skill`、`/app/submission` 或 `.dsh/skills/scientific-paper-translator`），**严禁猜路径或通读 `.py` 脚本实现源码**——直接按下方 4 条命令与内联 JSON 格式执行即可（可显著节省请求轮数与 Token 预算）。
 
-## 4. 标准执行流程（4-Step Closed-Loop Workflow）
+## 4. 标准执行流程（4-Step Fast Closed-Loop Workflow）
+
+> **预算保护铁律（Harbor 64 请求 / 900 秒限制）**：
+> 1. **禁止先读所有 `.py` 脚本源码与示例再开工**：所有输入输出契约均已完整列于下方，收到输入后直接执行步骤 1。
+> 2. **早存盘策略**：长文（`> 30` 段）先翻译标题、摘要、章节标题与核心正文，每完成一批即运行步骤 3–4 生成 `/app/output/bilingual_translation.md`、`/app/output/translated_manuscript.md` 与 `/app/output/result.json`，严禁拖到最后一步才写 `/app/output/`。
 
 ### 步骤 1：分段切分、锚点冻结与术语候选抽取
-读取 `/input/case.json`、`task.md` 及 `<SKILL_DIR>/references/translation_verification_rubric.md` 后运行：
+读取 `/input/case.json`、`task.md` 后直接运行（含中文/空格路径请加引号）：
 ```bash
-python "<SKILL_DIR>/scripts/segment_and_extract_terms.py" \
+python -B "<SKILL_DIR>/scripts/segment_and_extract_terms.py" \
   --input /input/<target_paper> \
   --out-segments /app/work/segments.json \
   --out-glossary /app/work/glossary_candidates.json \
@@ -51,18 +55,37 @@ python "<SKILL_DIR>/scripts/segment_and_extract_terms.py" \
 ```
 若题面提供用户术语表，增加 `--user-glossary /input/<glossary>.json`。若题目仅要求翻译特定章节，可加 `--section-filter`（仍保留全篇溯源定位）。
 
-### 步骤 2：先定术语表，再分批逐段翻译（节约请求预算并早存产物）
-1. 审定 `glossary_candidates.json`，为所有高频术语与首次出现缩写填定唯一的 `zh_locked` 与禁用漂移变体 `forbidden_zh`，置 `locked: true`，保存为 `/app/output/glossary.json`。
-2. 在 `/app/work/bilingual_segments.json` 中按 `SEG-xxxx` 顺序逐批填入 `target_text`、`translation_notes` 与 `uncertainties`（遵循 64 次请求预算，每完成一个章节立即写盘早存）：
-   - 首次出现缩写严格写为 `锁定中文全称（ABBR）`；
-   - 原样保留所有 `invariants`（数值+单位、`$...$` / `Eq. (1)`、`Fig. 2a`、`[1, 2]`）；
-   - 严禁删改 `not/never/only/may/might/suggest/whereas/although` 等否定与或然限定强度；
-   - 参考文献条目保持 `keep_original`（如任务未要求翻参考文献）。
+### 步骤 2：编写精简 `translation_pack.json` 并一键生成锁定术语表与双语骨架
+查看 `/app/work/segments.json` 与 `/app/work/glossary_candidates.json`，仅编写**一份精简 JSON** `/app/work/translation_pack.json`（无需手写 `build_glossary.py` 或重复填写锚点元数据，字段规范如下）：
+```json
+{
+  "terms": [
+    {"en": "electroadhesion", "abbr": "EA", "zh_locked": "静电吸附", "forbidden_zh": ["电粘附"]}
+  ],
+  "translations": {
+    "SEG-0001": {"target_text": "中文标题", "translation_notes": "标题术语锁定"},
+    "SEG-0002": "摘要"
+  }
+}
+```
+随后运行打包脚本自动计算词频/段落归属、锁定术语、并无损合并 `invariants` 与 `locator`：
+```bash
+python -B "<SKILL_DIR>/scripts/apply_translation_pack.py" \
+  --segments /app/work/segments.json \
+  --pack /app/work/translation_pack.json \
+  --out-glossary /app/output/glossary.json \
+  --out-bilingual /app/work/bilingual_segments.json
+```
+编写 `translations` 时严格遵守：
+- **首次缩写**：同句同时保留锁定中文全称与英文缩写（建议 `锁定中文全称（ABBR）`）；
+- **不变锚点**：原样保留所有 `invariants`（数值+单位、`$...$` / `Eq. (1)`、`Fig. 2a`、`[1, 2]`）；
+- **逻辑守恒**：严禁删改 `not/never/only/may/might/suggest/whereas/although` 等否定与或然限定强度；
+- **参考文献**：`unit_type == "reference"` 可不填，脚本自动保持 `keep_original` 原样输出。
 
 ### 步骤 3：四维确定性质量核验与迭代修正
 运行 `<SKILL_DIR>/scripts/verify_translation.py`：
 ```bash
-python "<SKILL_DIR>/scripts/verify_translation.py" \
+python -B "<SKILL_DIR>/scripts/verify_translation.py" \
   --segments /app/work/segments.json \
   --glossary /app/output/glossary.json \
   --bilingual /app/work/bilingual_segments.json \
@@ -70,18 +93,18 @@ python "<SKILL_DIR>/scripts/verify_translation.py" \
   --out-md /app/output/translation_audit.md \
   --strict-exit
 ```
-若返回非零退出码（存在漏段、术语漂移、数值/引用/公式失配或否定/限定强度丢失），根据 `translation_audit.md` 定位到具体 `SEG-xxxx` 修正并重跑，直至 `critical_or_high_issue_count == 0`。
+若返回非零退出码（存在漏段、术语漂移、数值/引用/公式失配或否定/限定强度丢失），根据 `/app/output/translation_audit.md` 定位到具体 `SEG-xxxx` 修改 `translation_pack.json` 后重跑 `apply_translation_pack.py` 与 `verify_translation.py`，直至 `critical_or_high_issue_count == 0`。
 
 ### 步骤 4：渲染双语稿件并组装 Harbor `result.json`
 ```bash
-python "<SKILL_DIR>/scripts/render_bilingual.py" \
+python -B "<SKILL_DIR>/scripts/render_bilingual.py" \
   --bilingual /app/work/bilingual_segments.json \
   --glossary /app/output/glossary.json \
   --audit /app/work/translation_audit.json \
   --out-bilingual-md /app/output/bilingual_translation.md \
   --out-clean-md /app/output/translated_manuscript.md
 
-python "<SKILL_DIR>/scripts/build_result_json.py" \
+python -B "<SKILL_DIR>/scripts/build_result_json.py" \
   --case-json /input/case.json \
   --segments /app/work/segments.json \
   --glossary /app/output/glossary.json \

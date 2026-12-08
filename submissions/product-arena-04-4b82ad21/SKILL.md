@@ -34,12 +34,12 @@ description: >-
 ## 3. 依赖与路径约定
 
 - **Python 环境**：Python 3.9+（核心编目、四维审计与组装脚本**仅依赖 Python 标准库**；读取参考 `.pdf` 时优先调用预装 `fitz` 或 `pypdf`）。
-- **路径规则**：设 `<SKILL_DIR>` 为本 `SKILL.md` 所在目录（Harbor 中为 `/skills/weekly-skill`）。
+- **路径规则**：设 `<SKILL_DIR>` 为当前读取到本 `SKILL.md` 所在的真实目录（可能位于 `/skills/weekly-skill`、`/app/submission` 或 `.dsh/skills/intro-and-related-work-writer`），**严禁通读 `.py` 源码实现或大量示例再开工**——直接按以下 4 步命令行与内联格式执行即可，确保控制在 64 轮请求与 900 秒预算内完成并早存 `/app/output/` 产物。
 
-## 4. 标准执行流程（4-Step Closed-Loop Workflow）
+## 4. 标准执行流程（4-Step Fast Closed-Loop Workflow）
 
 ### 步骤 1：严格编目本文事实（`OWN-xxx`）与文献库（`LIT-xxx`）
-读取 `/input/case.json`、`task.md` 及 `<SKILL_DIR>/references/taxonomy_gap_contribution_rubric.md` 后运行：
+读取 `/input/case.json` 与 `task.md` 后直接运行（脚本已自动跳过 `task.md` 等平台元文件）：
 ```bash
 python -B "<SKILL_DIR>/scripts/catalog_research_materials.py" \
   --input-dir /input \
@@ -48,11 +48,24 @@ python -B "<SKILL_DIR>/scripts/catalog_research_materials.py" \
 核查 `material_catalog.json` 中的 `own_work_facts`（区分 `verified_fact` 与 `planned_or_pending`）、`literature_corpus` 与 `material_gaps`（文献库为空、PDF 不可读等）。
 
 ### 步骤 2：构建论证蓝图 `argument_blueprint.json` 并起草成稿
-1. 参照 `<SKILL_DIR>/templates/argument_blueprint_template.json` 先拟定 `/app/work/argument_blueprint.json`：
-   - **分得清**：按问题设定/技术路线/评测维度将 `LIT-xxx` 分组，明确共同局限；
+1. 按以下精简格式写入 `/app/work/argument_blueprint.json`：
+```json
+{
+  "taxonomy_groups": [
+    {"group_id": "ROUTE-1", "group_name": "Route A", "comparison_dimensions": ["dim1", "dim2"], "lit_ids": ["LIT-001", "LIT-002"], "shared_limitations": "Specific shared bottleneck."}
+  ],
+  "research_gaps": [
+    {"gap_id": "GAP-01", "statement": "Gap derived from route limitations.", "derived_from_lit_ids": ["LIT-001", "LIT-002"], "is_author_judgment": false, "addressed_by_own_ids": ["OWN-001"]}
+  ],
+  "contributions": [
+    {"contrib_id": "C1", "claim": "Grounded contribution.", "grounded_own_ids": ["OWN-001"], "figure_or_table_refs": ["Table 1"]}
+  ]
+}
+```
+   - **分得清**：按技术路线/评测维度将 `LIT-xxx` 分组，并在相关工作后附一张 **Markdown 横向对比矩阵表**，禁止连续 3 句以上单篇流水账；
    - **说得实**：每条研究空白显式链接到 `derived_from_lit_ids`；若无充分文献支撑，标 `is_author_judgment: true` 并在正文标注 `[作者判断]` 或 `[待补充文献证据]`；
-   - **对得上**：每条贡献仅绑定 `verified_fact` 状态的 `OWN-xxx`，绝不把 `planned_or_pending` 写进已完成贡献。
-2. 参照 `<SKILL_DIR>/templates/intro_related_work_template.md`（或 `.tex`）撰写 `/app/output/intro_and_related_work.md`，所有引用均来自 `literature_corpus`。
+   - **对得上**：每条贡献仅绑定 `verified_fact` 状态的 `OWN-xxx`，绝不把 `planned_or_pending` 写进已完成贡献；所有引用 `[n]`/`[LIT-xxx]` 必须全部来自 `literature_corpus`。
+2. 撰写 `/app/output/intro_and_related_work.md`（若题目要求 `.tex` 则同步输出 `.tex`），包含背景、分组相关工作与对比表、可追溯研究空白、1:1 实证贡献及参考文献列表。
 
 ### 步骤 3：四维反幻觉与反流水账审计
 运行 `<SKILL_DIR>/scripts/verify_intro_and_related_work.py`：

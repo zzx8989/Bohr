@@ -37,12 +37,12 @@ description: >-
 ## 3. 依赖与路径约定
 
 - **Python 环境**：Python 3.9+（**全部脚本仅使用 Python 标准库**，零第三方 `pip` 依赖）。
-- **路径规则**：设 `<SKILL_DIR>` 为本 `SKILL.md` 所在目录（Harbor 中为 `/skills/weekly-skill`）。脚本与参考规范均以 `<SKILL_DIR>` 拼接相对路径。
+- **路径规则**：设 `<SKILL_DIR>` 为当前读取到本 `SKILL.md` 所在的真实目录（可能位于 `/skills/weekly-skill`、`/app/submission` 或 `.dsh/skills/reference-and-citation-manager`），**无需通读 `.py` 源码实现**——直接按以下 4 步命令行执行即可节约请求轮数。
 
-## 4. 标准执行流程（4-Step Closed-Loop Workflow）
+## 4. 标准执行流程（4-Step Fast Closed-Loop Workflow）
 
 ### 步骤 1：多源文献库摄取与可解释去重（收得净）
-读取 `/input/case.json`、`task.md` 及 `<SKILL_DIR>/references/citation_styles_and_dedup_rules.md` 后运行：
+读取 `/input/case.json` 与 `task.md` 后直接运行（脚本已自动跳过 `task.md` 等平台元文件）：
 ```bash
 python -B "<SKILL_DIR>/scripts/ingest_and_dedup_bib.py" \
   --inputs /input \

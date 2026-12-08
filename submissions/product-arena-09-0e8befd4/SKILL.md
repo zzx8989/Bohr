@@ -37,11 +37,13 @@ description: >-
 ## 3. 依赖与路径约定
 
 - **Python 环境**：Python 3.9+（核心切分、审计、JSON-LD/TriG 导出与结果组装脚本**仅使用 Python 标准库**，零第三方 `pip` 依赖；仅当输入为 `.pdf` 时自适应调用环境预装 `fitz` 或 `pypdf`，若无文本层则诚实记录边界）。
-- **路径规则**：设 `<SKILL_DIR>` 为本 `SKILL.md` 所在目录（Harbor 中为 `/skills/weekly-skill`）。所有脚本、受控词表与模板均以 `<SKILL_DIR>` 拼接相对路径，**严禁硬编码个人本机路径**。
+- **路径规则**：设 `<SKILL_DIR>` 为当前读取到本 `SKILL.md` 所在的真实目录（可能位于 `/skills/weekly-skill`、`/app/submission` 或 `.dsh/skills/nanopublication-builder`），**禁止先通读 `.py` 源码实现**——直接按下方 4 条命令执行，可节省大量请求轮数与 Token。
 
-## 4. 标准执行流程（4-Step Closed-Loop Workflow）
+## 4. 标准执行流程（4-Step Fast Closed-Loop Workflow）
 
-> **核心铁律**：每条断言只表达一个可独立核验的科学命题；必须保留前提/实验条件；每条 `evidence_quote` 必须真实存在于对应 `passage_id` 原文中；无真实 PDF 页码时绝不伪造页码。
+> **核心铁律与预算保护（Harbor 64 请求 / 900 秒限制）**：
+> 1. 每条断言只表达一个可独立核验的科学命题；必须保留前提/实验条件；每条 `evidence_quote` 必须真实存在于对应 `passage_id` 原文中；无真实 PDF 页码时绝不伪造页码。
+> 2. **长文早存盘策略**：若论文较长，先从摘要、方法与核心结果提取高价值 Nanopublication（建议用短 Python 脚本从骨架批量映射生成 `nanopubs.json` 以免 JSON 笔误），尽早走通步骤 3–4 生成 `nanopubs.jsonld`/`nanopubs.trig`/`result.json`，再视剩余步数增量补充其余章节断言。
 
 ### 步骤 1：读取契约并切分可寻址原文段落
 1. 读取 `/input/case.json` 与 `task.md`，并阅读 `<SKILL_DIR>/references/nanopub_field_dictionary.md` 与 `<SKILL_DIR>/references/predicate_vocabulary.json`。

@@ -35,12 +35,14 @@ description: >-
 ## 3. 依赖与路径约定
 
 - **Python 环境**：Python 3.9+（`audit_notes.py`、`render_notes.py`、`build_result_json.py` **仅依赖 Python 标准库**；`parse_paper_structure.py` 处理 `.pdf` 时优先调用预装 `fitz` 或纯 `pypdf` 几何坐标引擎，也可联动 `pdftotext`）。
-- **路径规则**：设 `<SKILL_DIR>` 为本 `SKILL.md` 所在目录（Harbor 中为 `/skills/weekly-skill`）。所有脚本、模板与参考文件均以 `<SKILL_DIR>` 拼接相对路径。
+- **路径规则**：设 `<SKILL_DIR>` 为当前读取到本 `SKILL.md` 所在的真实目录（可能位于 `/skills/weekly-skill`、`/app/submission` 或 `.dsh/skills/structured-literature-notes`），**无需先通读 `.py` 源码实现**——直接按以下 4 步命令行执行即可节约请求轮数。
 
-## 4. 标准执行流程（4-Step Closed-Loop Workflow）
+## 4. 标准执行流程（4-Step Fast Closed-Loop Workflow）
+
+> **预算保护策略（64 请求 / 900 秒限制）**：步骤 2 编写 `/app/output/literature_notes.json` 时，面对长篇 PDF 请先按一级大纲节（`sections`）分批写入卡片与核心章节笔记，并在完成主要章节后尽早运行步骤 3–4 生成 `literature_notes.md`、`knowledge_units.jsonl` 与 `result.json`（保留 `output_contract` 与 `case_id`）。
 
 ### 步骤 1：抽取原论文骨架与有效锚点索引
-读取 `/input/case.json`、`task.md` 及 `<SKILL_DIR>/references/note_schema_and_anchor_spec.md` 后运行：
+读取 `/input/case.json` 与 `task.md` 后直接运行：
 ```bash
 python "<SKILL_DIR>/scripts/parse_paper_structure.py" \
   --input /input/<target_paper> \

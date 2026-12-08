@@ -19,6 +19,11 @@ from typing import Any
 
 SKIP_DIRS = {".git", "__pycache__", ".venv", "venv", "node_modules", ".antigravity"}
 SKIP_FILENAMES = {
+    "task.md",
+    "skill.md",
+    "submission.md",
+    "readme.md",
+    "github_url.txt",
     "material_catalog.json",
     "intro_audit.json",
     "intro_audit.md",
@@ -1073,7 +1078,7 @@ def discover_files(input_dirs: list[Path]) -> list[tuple[Path, str]]:
                 continue
             if any(part in SKIP_DIRS for part in p.parts):
                 continue
-            if p.name in SKIP_FILENAMES or SAMPLE_OUTPUT_PATTERNS.search(p.name):
+            if p.name.lower() in SKIP_FILENAMES or SAMPLE_OUTPUT_PATTERNS.search(p.name):
                 continue
             resolved = p.resolve()
             if resolved in seen:

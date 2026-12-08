@@ -1634,8 +1634,8 @@ def collect_input_files(inputs: list[str]) -> list[Path]:
         elif p.is_dir():
             for child in sorted(p.rglob("*")):
                 if child.is_file() and child.suffix.lower() in supported:
-                    # Skip non-bibliography JSON files like case.json or result.json
-                    if child.name.lower() in {"case.json", "result.json", "renumber_mapping.json", "citation_audit.json", "claim_citation_links.json"}:
+                    # Skip non-bibliography harness files like task.md / case.json / result.json
+                    if child.name.lower() in {"task.md", "skill.md", "submission.md", "readme.md", "case.json", "result.json", "renumber_mapping.json", "citation_audit.json", "claim_citation_links.json"}:
                         continue
                     files.append(child)
     return files

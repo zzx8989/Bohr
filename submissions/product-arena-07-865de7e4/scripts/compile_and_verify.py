@@ -186,16 +186,18 @@ def main() -> int:
     previews: list[str] = []
     post_diag = pre_diag
 
-    if engine_bin and pre_diag["summary"]["static_error_count"] == 0:
+    if engine_bin:
         work_dir = Path(args.work_dir).resolve() if args.work_dir else proj_dir
         if work_dir != proj_dir:
             work_dir.mkdir(parents=True, exist_ok=True)
             shutil.copytree(proj_dir, work_dir, dirs_exist_ok=True)
+        run_cwd = (work_dir / main_rel).parent if ("/" in main_rel or "\\" in main_rel) else work_dir
+        main_target = Path(main_rel).name
         stem = Path(main_rel).stem
 
         def run_step(step_name: str, cmd: list[str]) -> int:
-            proc = subprocess.run(cmd, cwd=str(work_dir), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, check=False)
-            log_p = work_dir / f"{stem}.log"
+            proc = subprocess.run(cmd, cwd=str(run_cwd), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, check=False)
+            log_p = run_cwd / f"{stem}.log"
             rerun = False
             if log_p.exists():
                 ltxt = log_p.read_text(encoding="utf-8", errors="replace")
@@ -203,17 +205,17 @@ def main() -> int:
             compile_passes.append({"pass": step_name, "command": " ".join(cmd), "returncode": proc.returncode, "rerun_requested": rerun})
             return proc.returncode
 
-        rc1 = run_step("pass_1", [engine_bin, "-interaction=nonstopmode", "-file-line-error", main_rel])
+        rc1 = run_step("pass_1", [engine_bin, "-interaction=nonstopmode", "-file-line-error", main_target])
         if bib_tool and env_info["tex_tools"].get(bib_tool, {}).get("available"):
             bib_bin = env_info["tex_tools"][bib_tool]["path"]
             run_step("bib", [bib_bin, stem])
-            run_step("pass_2", [engine_bin, "-interaction=nonstopmode", "-file-line-error", main_rel])
-        run_step("pass_3", [engine_bin, "-interaction=nonstopmode", "-file-line-error", main_rel])
+            run_step("pass_2", [engine_bin, "-interaction=nonstopmode", "-file-line-error", main_target])
+        run_step("pass_3", [engine_bin, "-interaction=nonstopmode", "-file-line-error", main_target])
         if compile_passes[-1]["rerun_requested"]:
-            run_step("pass_4_converge", [engine_bin, "-interaction=nonstopmode", "-file-line-error", main_rel])
+            run_step("pass_4_converge", [engine_bin, "-interaction=nonstopmode", "-file-line-error", main_target])
 
-        compiled_log = work_dir / f"{stem}.log"
-        compiled_blg = work_dir / f"{stem}.blg"
+        compiled_log = run_cwd / f"{stem}.log"
+        compiled_blg = run_cwd / f"{stem}.blg"
         extra_logs = [p for p in (compiled_log, compiled_blg) if p.exists()]
         post_diag = diagnose_project(
             project_dir=work_dir,
@@ -223,7 +225,7 @@ def main() -> int:
             target_engine=chosen_engine,
         )
 
-        compiled_pdf = work_dir / f"{stem}.pdf"
+        compiled_pdf = run_cwd / f"{stem}.pdf"
         pdf_verif = inspect_pdf_pages(compiled_pdf, env_info)
         pdf_verif["path"] = compiled_pdf.as_posix()
         if compiled_pdf.exists() and args.out_pdf:
@@ -234,7 +236,10 @@ def main() -> int:
         if compiled_pdf.exists() and args.preview_dir:
             previews = render_pdf_previews(compiled_pdf, Path(args.preview_dir), env_info)
 
-        if pdf_verif["exists"] and post_diag["summary"]["error_count"] == 0 and (pdf_verif.get("page_count") or 1) > 0:
+        # Ground-truth verdict: real TeX pass exitcodes + log errors take precedence over regex static heuristics
+        real_log_errors = post_diag["summary"].get("log_error_count", 0)
+        last_rc = compile_passes[-1]["returncode"] if compile_passes else 1
+        if pdf_verif["exists"] and real_log_errors == 0 and last_rc == 0 and (pdf_verif.get("page_count") or 1) > 0:
             comp_mode = "compiled_and_converged"
             final_status = "completed"
         elif pdf_verif["exists"]:
@@ -243,9 +248,6 @@ def main() -> int:
         else:
             comp_mode = "compilation_failed"
             final_status = "failed"
-    elif engine_bin and pre_diag["summary"]["static_error_count"] > 0:
-        comp_mode = "blocked_by_static_errors"
-        final_status = "failed"
     else:
         comp_mode = "static_verified_compiler_unavailable"
         final_status = "partial" if pre_diag["summary"]["error_count"] == 0 else "failed"
