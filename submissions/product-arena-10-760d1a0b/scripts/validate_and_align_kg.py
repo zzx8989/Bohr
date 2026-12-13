@@ -27,168 +27,21 @@ import sys
 from pathlib import Path
 from typing import Any
 
-
-ALLOWED_ENTITY_TYPES = {
-    "researcher",
-    "material",
-    "method",
-    "task",
-    "metric",
-    "finding",
-    "dataset_or_sample",
-    "condition",
-}
-
-ALLOWED_MENTION_ROLES = {
-    "author_primary_work",
-    "cited_work_mention",
-    "shared_domain_concept",
-}
-
-ALLOWED_NODE_SCOPES = {
-    "paper_specific_instance",
-    "cross_paper_shared_concept",
-}
-
-ALLOWED_RELATION_TYPES = {
-    "uses",
-    "evaluates_on",
-    "has_metric",
-    "reports_finding",
-    "compares_with",
-    "outperforms",
-    "supports",
-    "contradicts",
-    "requires_condition",
-    "variant_of",
-    "instance_of",
-}
-
-ALLOWED_EVIDENCE_STRENGTHS = {
-    "direct_experimental",
-    "author_interpretation",
-    "background_citation",
-}
-
-ALLOWED_NON_MERGE_REASONS = {
-    "different_sample_or_condition",
-    "homonym_conflict",
-    "conflicting_findings",
-    "different_model_or_dataset_instance",
-    "cited_vs_primary_scope",
-    "insufficient_alignment_evidence",
-}
-
-INSTANCE_ONLY_ENTITY_TYPES = {
-    "condition",
-    "dataset_or_sample",
-    "finding",
-}
-
-INSTANCE_ATTRIBUTE_KEYS = {
-    "voltage",
-    "frequency",
-    "sample_batch",
-    "substrate",
-    "measured_value",
-    "numeric_value",
-    "value",
-    "mass",
-    "speed",
-    "pressure",
-    "adhesion_pressure",
-    "thickness",
-    "sample_size",
-}
-
-
-def normalize_doi(doi: Any) -> str | None:
-    if not doi or not isinstance(doi, str):
-        return None
-    cleaned = doi.strip()
-    cleaned = re.sub(r"^https?://(dx\.)?doi\.org/", "", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"^doi:\s*", "", cleaned, flags=re.IGNORECASE)
-    return cleaned.strip().lower() or None
-
-
-def normalize_for_quote_match(text: str) -> str:
-    if not text:
-        return ""
-    s = text.replace("\u00ad", "").replace("\u00a0", " ")
-    s = s.replace("“", '"').replace("”", '"').replace("’", "'").replace("‘", "'")
-    s = s.replace("–", "-").replace("—", "-").replace("−", "-").replace("\u2010", "-").replace("\u2011", "-")
-    s = re.sub(r"\s+", " ", s).strip()
-    return s
-
-
-def normalize_alnum_compact(text: str) -> str:
-    s = normalize_for_quote_match(text).lower()
-    # Strip XML rich formula wrappers _{...} ^{...} [formula: ...] so linearized quotes match XML and vice versa
-    s = s.replace("[formula:", " ").replace("]", " ")
-    s = re.sub(r"[_^{}\s]+", "", s)
-    return s
-
-
-def quote_matches_paragraph(short_quote: str, para: dict[str, Any]) -> tuple[bool, str]:
-    q_norm = normalize_for_quote_match(short_quote)
-    if len(q_norm) < 4:
-        return False, "quote_too_short"
-
-    candidates = [
-        ("material_text", para.get("text") or ""),
-        ("xml_linear_text", para.get("xml_linear_text") or ""),
-        ("xml_rich_text", para.get("xml_rich_text") or ""),
-    ]
-    for view_name, ctext in candidates:
-        if not ctext:
-            continue
-        c_norm = normalize_for_quote_match(ctext)
-        if q_norm in c_norm or q_norm.lower() in c_norm.lower():
-            return True, view_name
-
-    # Compact formula-aware fallback (e.g., sigma_max vs σ_{max}, cm2 vs cm^{2})
-    q_compact = normalize_alnum_compact(short_quote)
-    if len(q_compact) >= 6:
-        for view_name, ctext in candidates:
-            if not ctext:
-                continue
-            if q_compact in normalize_alnum_compact(ctext):
-                return True, f"{view_name}_formula_normalized"
-
-    return False, "not_found_in_paragraph"
-
-
-def resolve_canonical_sid(raw_sid: Any, alias_map: dict[str, str], canonical_sources: dict[str, dict[str, Any]]) -> str | None:
-    if not raw_sid or not isinstance(raw_sid, str):
-        return None
-    s = raw_sid.strip()
-    if s in canonical_sources:
-        return s
-    if s in alias_map:
-        return alias_map[s]
-    if s.lower() in alias_map:
-        return alias_map[s.lower()]
-    stem = Path(s).stem.lower()
-    if stem in alias_map:
-        return alias_map[stem]
-    return None
-
-
-def has_specific_numeric_measurement(node: dict[str, Any]) -> bool:
-    attrs = node.get("attributes")
-    if isinstance(attrs, dict):
-        for k, v in attrs.items():
-            if k.lower() in INSTANCE_ATTRIBUTE_KEYS and v is not None and str(v).strip() != "":
-                return True
-    if node.get("entity_type") == "metric":
-        for k in ("value", "measured_value", "numeric_value"):
-            if node.get(k) is not None and str(node.get(k)).strip() != "":
-                return True
-        # Check if label embeds a concrete measured equality like "Shear adhesion = 14.7 kPa"
-        label = str(node.get("canonical_name") or node.get("label") or "")
-        if re.search(r"[=≈<>≤≥]\s*\d+(\.\d+)?\s*[a-zA-Z%μ]+", label):
-            return True
-    return False
+from kg_common import (
+    ALLOWED_ENTITY_TYPES,
+    ALLOWED_EVIDENCE_STRENGTHS,
+    ALLOWED_MENTION_ROLES,
+    ALLOWED_NODE_SCOPES,
+    ALLOWED_NON_MERGE_REASONS,
+    ALLOWED_RELATION_TYPES,
+    INSTANCE_ONLY_ENTITY_TYPES,
+    dump_strict_json,
+    has_specific_numeric_measurement,
+    load_strict_json,
+    normalize_doi,
+    quote_matches_paragraph,
+    resolve_canonical_sid,
+)
 
 
 def validate_kg(
@@ -431,6 +284,13 @@ def validate_kg(
                     nid,
                     f"Node '{nid}' ('{etype}') embeds concrete experimental parameter/numeric values while merging multiple papers {sorted(c_sids)}.",
                 )
+        elif nscope == "cross_paper_shared_concept":
+            if etype in INSTANCE_ONLY_ENTITY_TYPES or has_specific_numeric_measurement(node):
+                add_error(
+                    "illegal_cross_paper_condition_or_finding_merge",
+                    nid,
+                    f"Node '{nid}' ('{etype}') is marked cross_paper_shared_concept yet binds instance-only type or concrete experimental numeric measurements.",
+                )
 
         if mrole == "cited_work_mention" and any(e["evidence_strength"] == "direct_experimental" for e in clean_evs):
             add_warning(
@@ -507,11 +367,11 @@ def validate_kg(
                     f"Edge '{eid}' claims is_cross_paper=True using alternate views {sorted(raw_sids)} of the same paper '{next(iter(c_sids))}'.",
                 )
 
-        # Trap check: Illegal unconditional cross-paper 'outperforms' across distinct experimental papers without direct within-paper comparison
+        # Trap check: Illegal unconditional cross-paper 'outperforms' across disjoint paper instances (even with 1-paper evidence)
         if rtype == "outperforms" and src_node in node_by_id and tgt_node in node_by_id:
             s_papers = set(node_by_id[src_node]["source_ids"])
             t_papers = set(node_by_id[tgt_node]["source_ids"])
-            if s_papers and t_papers and s_papers.isdisjoint(t_papers) and len(c_sids) >= 2:
+            if s_papers and t_papers and s_papers.isdisjoint(t_papers):
                 add_error(
                     "illegal_cross_paper_condition_or_finding_merge",
                     eid,
@@ -608,12 +468,26 @@ def validate_kg(
         if not isinstance(kept_ids, list) or len(kept_ids) < 2:
             add_error("non_merged_requires_two_nodes", nmtag, "non_merged_boundaries must list >= 2 kept_separate_node_ids.")
             continue
+        distinct_kept = [str(k).strip() for k in dict.fromkeys(kept_ids) if str(k).strip()]
+        if len(distinct_kept) < 2:
+            add_error(
+                "non_merged_requires_two_distinct_nodes",
+                nmtag,
+                "non_merged_boundaries must reference >= 2 distinct node IDs.",
+            )
+            continue
         distinct_sids: set[str] = set()
-        for kid in kept_ids:
+        for kid in distinct_kept:
             if kid not in node_by_id:
                 add_error("unknown_non_merged_node", nmtag, f"kept_separate_node_ids references unknown node '{kid}'.")
             else:
                 distinct_sids.update(node_by_id[kid]["source_ids"])
+        if len(canonical_sources) >= 2 and reason != "cited_vs_primary_scope" and len(distinct_sids) < 2:
+            add_warning(
+                "non_merged_boundary_single_paper_only",
+                nmtag,
+                f"Boundary '{nmtag}' only spans source(s) {sorted(distinct_sids)} instead of comparing >= 2 canonical papers.",
+            )
 
         explanation = str(nm.get("boundary_explanation") or nm.get("explanation") or "").strip()
         if not explanation:
@@ -716,6 +590,18 @@ def validate_kg(
     for e in normalized_edges:
         relation_type_counts[e["relation_type"]] = relation_type_counts.get(e["relation_type"], 0) + 1
 
+    covered_source_ids = sorted(
+        {sid for n in normalized_nodes for sid in n["source_ids"]}
+        | {sid for e in normalized_edges for sid in e["source_ids"]}
+    )
+    missing_corpus_source_ids = sorted(set(canonical_sources.keys()) - set(covered_source_ids))
+    if len(canonical_sources) >= 2 and missing_corpus_source_ids:
+        add_warning(
+            "incomplete_corpus_evidence_coverage",
+            "sources",
+            f"Graph nodes/edges only cover {covered_source_ids}; missing evidence from canonical source(s): {missing_corpus_source_ids}.",
+        )
+
     validation_passed = len(errors) == 0
 
     validated_kg = {
@@ -726,6 +612,8 @@ def validate_kg(
         "same_paper_multiformat_dedup_records": corpus.get("same_paper_multiformat_dedup_records", []),
         "stats": {
             "distinct_paper_count": len(clean_sources_summary),
+            "evidence_covered_source_ids": covered_source_ids,
+            "missing_corpus_source_ids": missing_corpus_source_ids,
             "node_count": len(normalized_nodes),
             "edge_count": len(normalized_edges),
             "entity_type_counts": entity_type_counts,
@@ -773,19 +661,21 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    corpus = json.loads(Path(args.corpus).read_text(encoding="utf-8-sig"))
-    kg_draft = json.loads(Path(args.kg_draft).read_text(encoding="utf-8-sig"))
-    base_kg = json.loads(Path(args.base_kg).read_text(encoding="utf-8-sig")) if args.base_kg and Path(args.base_kg).exists() else None
+    try:
+        corpus = load_strict_json(args.corpus)
+        kg_draft = load_strict_json(args.kg_draft)
+        base_kg = load_strict_json(args.base_kg) if args.base_kg else None
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(json.dumps({"status": "error", "message": f"{type(exc).__name__}: {exc}"}, ensure_ascii=False), file=sys.stderr)
+        return 2
 
     validated_kg, report = validate_kg(kg_draft, corpus, base_kg=base_kg)
 
     out_kg_path = Path(args.out_kg)
-    out_kg_path.parent.mkdir(parents=True, exist_ok=True)
-    out_kg_path.write_text(json.dumps(validated_kg, ensure_ascii=False, indent=2), encoding="utf-8")
+    dump_strict_json(out_kg_path, validated_kg)
 
     out_rep_path = Path(args.out_report)
-    out_rep_path.parent.mkdir(parents=True, exist_ok=True)
-    out_rep_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    dump_strict_json(out_rep_path, report)
 
     print(
         json.dumps(

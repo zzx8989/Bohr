@@ -9,14 +9,67 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from kg_common import (
+    STATUS_RANK,
+    dump_strict_json,
+    load_strict_json,
+    populate_and_validate_output_contract,
+)
 
-def load_json_optional(path: str | None) -> dict[str, Any]:
-    if not path:
-        return {}
-    p = Path(path)
-    if not p.exists():
-        return {}
-    return json.loads(p.read_text(encoding="utf-8-sig"))
+
+def query_has_substantive_output(q: Any) -> bool:
+    if not isinstance(q, dict):
+        return False
+    sub = q.get("matched_subgraph") if isinstance(q.get("matched_subgraph"), dict) else {}
+    if int(sub.get("node_count") or 0) > 0 or int(sub.get("edge_count") or 0) > 0:
+        return True
+    if q.get("supporting_evidence"):
+        return True
+    if q.get("undetermined_relations"):
+        return True
+    return False
+
+
+def compute_honest_status(
+    *,
+    nodes: list[Any],
+    edges: list[Any],
+    sources: list[Any],
+    covered_source_ids: set[str],
+    val_passed: bool,
+    crit_errors: list[Any],
+    queries: list[Any],
+    ingestion_boundaries: list[dict[str, Any]],
+    requested_status: str | None,
+) -> tuple[str, str | None]:
+    substantive_query_count = sum(1 for q in queries if query_has_substantive_output(q))
+    has_high_ingestion_boundary = any(
+        isinstance(b, dict) and b.get("severity") == "high" for b in ingestion_boundaries
+    )
+    canonical_sids = {
+        str(s.get("source_id")) for s in sources if isinstance(s, dict) and s.get("source_id")
+    }
+    missing_source_coverage = bool(canonical_sids and not canonical_sids.issubset(covered_source_ids))
+    if not nodes or not edges or len(sources) == 0 or not val_passed or crit_errors:
+        computed = "failed"
+    elif (
+        missing_source_coverage
+        or len(queries) < 3
+        or substantive_query_count < 2
+        or has_high_ingestion_boundary
+    ):
+        computed = "partial"
+    else:
+        computed = "completed"
+
+    if not requested_status:
+        return computed, None
+    if STATUS_RANK[requested_status] <= STATUS_RANK[computed]:
+        return requested_status, None
+    return (
+        computed,
+        f"Requested --status '{requested_status}' rejected because computed honest floor is '{computed}'.",
+    )
 
 
 def existing_posix(path: str | None) -> str | None:
@@ -24,33 +77,6 @@ def existing_posix(path: str | None) -> str | None:
         return None
     p = Path(path)
     return p.as_posix() if p.exists() else None
-
-
-def populate_output_contract(contract: Any, pool: dict[str, Any], summary_text: str) -> dict[str, Any]:
-    """Populate pre-declared output_contract fields (flat dict, JSON Schema properties, or list)."""
-    populated: dict[str, Any] = {}
-    if isinstance(contract, dict):
-        props = contract.get("properties") if isinstance(contract.get("properties"), dict) else contract
-        for key, spec in props.items():
-            if key in pool:
-                populated[key] = pool[key]
-            elif isinstance(spec, dict) and spec.get("type") == "array":
-                populated[key] = []
-            elif isinstance(spec, dict) and spec.get("type") == "object":
-                populated[key] = {}
-            elif isinstance(spec, dict) and spec.get("type") == "string":
-                populated[key] = summary_text
-            elif isinstance(spec, dict):
-                populated[key] = dict(spec) if "type" not in spec else {}
-            elif isinstance(spec, list):
-                populated[key] = list(spec)
-            else:
-                populated[key] = summary_text
-    elif isinstance(contract, list):
-        for key in contract:
-            if isinstance(key, str):
-                populated[key] = pool.get(key, summary_text)
-    return populated
 
 
 def main() -> int:
@@ -72,11 +98,15 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    case_data = load_json_optional(args.case_json)
-    corpus_data = load_json_optional(args.corpus)
-    kg_data = load_json_optional(args.kg)
-    val_data = load_json_optional(args.validation)
-    query_data = load_json_optional(args.queries)
+    try:
+        kg_data = load_strict_json(args.kg)
+        query_data = load_strict_json(args.queries)
+        case_data = load_strict_json(args.case_json) if args.case_json else {}
+        corpus_data = load_strict_json(args.corpus) if args.corpus else {}
+        val_data = load_strict_json(args.validation) if args.validation else {}
+    except (OSError, UnicodeDecodeError, ValueError, json.JSONDecodeError) as exc:
+        print(json.dumps({"status": "error", "message": f"{type(exc).__name__}: {exc}"}, ensure_ascii=False), file=sys.stderr)
+        return 2
 
     case_id = (
         case_data.get("case_id")
@@ -86,24 +116,42 @@ def main() -> int:
         or "local-kg-case"
     )
 
-    nodes = kg_data.get("nodes", [])
-    edges = kg_data.get("edges", [])
-    queries = query_data.get("queries", [])
-    val_passed = bool(val_data.get("validation_passed", kg_data.get("validation_passed", True)))
-    crit_errors = val_data.get("errors", [])
-
-    if args.status:
-        honest_status = args.status
-    elif not nodes or not edges:
-        honest_status = "failed"
-    elif not val_passed or len(queries) < 3 or any(
-        b.get("severity") == "high" for b in corpus_data.get("ingestion_boundaries", [])
-    ):
-        honest_status = "partial"
-    else:
-        honest_status = "completed"
-
+    nodes = kg_data.get("nodes", []) if isinstance(kg_data.get("nodes"), list) else []
+    edges = kg_data.get("edges", []) if isinstance(kg_data.get("edges"), list) else []
+    queries = query_data.get("queries", []) if isinstance(query_data.get("queries"), list) else []
     sources = kg_data.get("sources") or corpus_data.get("sources") or []
+    crit_errors = val_data.get("errors", []) if isinstance(val_data.get("errors"), list) else []
+
+    if args.validation:
+        val_passed = bool(val_data.get("validation_passed", False)) and len(crit_errors) == 0
+    elif "validation_passed" in kg_data:
+        val_passed = bool(kg_data["validation_passed"]) and len(crit_errors) == 0
+    else:
+        val_passed = False
+
+    ingestion_boundaries = list(corpus_data.get("ingestion_boundaries", []))
+    covered_source_ids: set[str] = set()
+    for elem in list(nodes) + list(edges):
+        if not isinstance(elem, dict):
+            continue
+        for sid in elem.get("source_ids") or []:
+            if sid:
+                covered_source_ids.add(str(sid))
+        for ev in elem.get("evidence") or []:
+            if isinstance(ev, dict) and ev.get("source_id"):
+                covered_source_ids.add(str(ev["source_id"]))
+
+    honest_status, status_override_note = compute_honest_status(
+        nodes=nodes,
+        edges=edges,
+        sources=sources,
+        covered_source_ids=covered_source_ids,
+        val_passed=val_passed,
+        crit_errors=crit_errors,
+        queries=queries,
+        ingestion_boundaries=ingestion_boundaries,
+        requested_status=args.status,
+    )
     alignment_ledger = kg_data.get("alignment_ledger", {"merged_concepts": [], "non_merged_boundaries": []})
     undetermined = kg_data.get("undetermined_relations", [])
     unreported = kg_data.get("unreported_items", [])
@@ -158,7 +206,7 @@ def main() -> int:
             "errors": crit_errors,
             "warnings": val_data.get("warnings", []),
         },
-        "ingestion_boundaries": corpus_data.get("ingestion_boundaries", []),
+        "ingestion_boundaries": ingestion_boundaries,
     }
 
     uncertainty = {
@@ -195,11 +243,14 @@ def main() -> int:
         "status": honest_status,
         "validation_passed": val_passed,
         "executed_query_count": len(queries),
+        "substantive_query_count": sum(1 for q in queries if query_has_substantive_output(q)),
         "manual_takeover_needed": honest_status != "completed",
         "reason": "All provenance, isolation, alignment, and >=3 query checks passed."
         if honest_status == "completed"
-        else f"Status is '{honest_status}' due to validation/ingestion boundaries; inspect evidence_and_boundaries.",
+        else f"Status is '{honest_status}' due to validation/ingestion/query boundaries; inspect evidence_and_boundaries.",
     }
+    if status_override_note:
+        run_status["status_override_note"] = status_override_note
 
     pool: dict[str, Any] = {
         "case_id": case_id,
@@ -241,11 +292,26 @@ def main() -> int:
         "run_status": run_status,
     }
 
-    result = populate_output_contract(case_data.get("output_contract"), pool, summary_text)
-    result.update(
-        {
+    def _assemble_payload(target_status: str) -> tuple[dict[str, Any], list[str]]:
+        cur_run_status = {
+            "status": target_status,
+            "validation_passed": val_passed,
+            "executed_query_count": len(queries),
+            "substantive_query_count": sum(1 for q in queries if query_has_substantive_output(q)),
+            "covered_source_ids": sorted(covered_source_ids),
+            "manual_takeover_needed": target_status != "completed",
+            "reason": "All provenance, isolation, multi-paper coverage, alignment, and >=3 query checks passed."
+            if target_status == "completed"
+            else f"Status is '{target_status}' due to validation/coverage/ingestion/query boundaries; inspect evidence_and_boundaries.",
+        }
+        if status_override_note:
+            cur_run_status["status_override_note"] = status_override_note
+        cur_pool = dict(pool)
+        cur_pool["status"] = target_status
+        cur_pool["run_status"] = cur_run_status
+        cur_core_defaults = {
             "case_id": case_id,
-            "status": honest_status,
+            "status": target_status,
             "summary": summary_text,
             "sources": sources,
             "reading_result": reading_result,
@@ -253,31 +319,40 @@ def main() -> int:
             "uncertainty": uncertainty,
             "change_records": change_records,
             "artifacts": artifacts,
-            "run_status": run_status,
+            "run_status": cur_run_status,
         }
-    )
+        return populate_and_validate_output_contract(
+            case_data.get("output_contract"), cur_pool, cur_core_defaults, summary_text
+        )
+
+    result, contract_errors = _assemble_payload(honest_status)
+    if contract_errors and honest_status != "failed":
+        honest_status = "failed"
+        result, contract_errors = _assemble_payload("failed")
 
     out_path = Path(args.out)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    dump_strict_json(out_path, result)
 
     print(
         json.dumps(
             {
-                "status": "written",
+                "status": "written" if not contract_errors else "contract_error",
                 "out": out_path.as_posix(),
                 "case_id": case_id,
                 "honest_status": honest_status,
                 "source_count": len(sources),
+                "covered_source_count": len(covered_source_ids),
                 "node_count": len(nodes),
                 "edge_count": len(edges),
                 "executed_query_count": len(queries),
+                "contract_errors": contract_errors,
             },
             ensure_ascii=False,
             indent=2,
+            allow_nan=False,
         )
     )
-    return 0
+    return 2 if contract_errors else 0
 
 
 if __name__ == "__main__":

@@ -31,21 +31,23 @@
 
 ## 三、好效果：本地 DeepSeek Harness 真机 Bare vs Skill 对照与回归验证
 
-以下均为本地真实脚本与官方 DeepSeek Harness（`@deepseek-ai/dsh`）同输入对照实测结果（明确标明为本地双论文仿真对照，非平台正式白板分）：
+以下均为本地真实脚本与官方 DeepSeek Harness（`@deepseek-ai/dsh`）同输入对照实测结果（明确标明：**本地 DSH 对照运行于 `.dsh/inputs_10/` 合成双论文仿真语料包 `example-kg-two-paper-001`，并非平台隐藏正式白板分**）：
 
 ### 1. 同输入真机 Bare DeepSeek vs 本 Skill 量化对照（双论文 JATS/JSON/XML 修订包）
 
-| 评估维度 | Bare DeepSeek（无 Skill 基线） | 加载 `literature-knowledge-graph`（本 Skill） | 实测增益 |
-|---|---|---|---|
-| **完成状态与耗时** | `300.09s` **超时终止**（`exit=124`，未生成 `result.json`） | **`155.61s` 零错完结**（`exit=0`，`status=completed`） | 耗时降低 **48.1%**，彻底消除超时 |
-| **执行步数与 Token 成本** | `12` 步即在半途超时（`670,907` tokens，无最终交付） | **`17` 步 / `635,644` tokens** 全量闭环交付（相对首版 37 步/221 万 tokens 步数降 **54%**、Token 降 **71%**） | 17 步稳定跑完全流程 |
-| **图谱结构与跨篇边界** | 无 `query_results.json`、无最终对齐报告、无 `result.json` | **`24` 节点 / `30` 有向条件边**，`5` 组跨篇概念对齐、`5` 条不合并边界（含 `cited_vs_primary_scope`）、`3` 条 `undetermined_relations`、`6` 条未报告项、`2` 条源内张力，**0 errors / 0 warnings** | 100% 原文短引与 JATS 定位，`pdf_page` 全为 `null` |
-| **查询与标准导出** | **0** 项可执行图查询，无 GraphML / JSON-LD | **`6` 项真实执行图查询**（含最短路径与关键词子图）+ **GraphML + JSON-LD + Mermaid 报告 + Harbor `result.json`** | 完整可复用图谱生态交付 |
+为保证对比口径严格可追溯，下表按报告文件区分首轮同批次对照（`product-arena-10-760d1a0b_both_report.json`）与紧凑 Pack 优化后复测（`product-arena-10-760d1a0b_skill_report.json`）：
 
-### 2. 最小闭环、增量更新、反例陷阱与真实双论文 PDF 回归测试
+| 评估维度 | Bare DeepSeek（无 Skill 基线，`_both_report.json`） | Skill v1（首轮同批对照，`_both_report.json`） | Skill v2（Pack 优化版，`_skill_report.json`） | 实测增益（v2 对比 Bare / v1） |
+|---|---|---|---|---|
+| **完成状态与耗时** | `300.09s` **超时终止**（`exit=124`，未生成 `result.json`） | `238.54s` 零错完结（`exit=0`，`status=completed`） | **`155.61s` 零错完结**（`exit=0`，`status=completed`） | 较 Bare 超时降 **48.1%**，较 v1 降 **34.8%** |
+| **执行步数与 Token 成本** | `12` 步半途超时（`670,907` tokens，无最终交付） | `37` 步 / `2,209,803` tokens | **`17` 步 / `635,644` tokens** | 较 v1 步数降 **54.1%**、Token 降 **71.2%** |
+| **图谱结构与跨篇边界** | 无 `query_results.json`、无最终对齐报告、无 `result.json` | `32` 节点 / `42` 边，`3` 组对齐、`6` 条边界、`5` 条 `undetermined_relations`，0 errors / 0 warnings | **`24` 节点 / `30` 边**，`5` 组对齐、`5` 条边界（含 `cited_vs_primary_scope`）、`3` 条 `undetermined_relations`、`6` 条未报告、`2` 条源内张力，**0 errors / 0 warnings** | 100% 原文短引与 JATS 定位，`pdf_page` 全为 `null` |
+| **查询与标准导出** | **0** 项可执行图查询，无 GraphML / JSON-LD | `6` 项图查询 + GraphML + JSON-LD + Mermaid + `result.json` | **`6` 项真实执行图查询**（含最短路径与关键词子图）+ **GraphML + JSON-LD + Mermaid 报告 + Harbor `result.json`** | 完整可复用图谱生态交付 |
+
+### 2. 最小闭环、增量更新、反例陷阱与全量对抗自检（`scripts/self_test.py`）
 
 | 测试场景 | 输入与测试动作 | 实测验证结果 |
 |---|---|---|
-| **双论文 JATS/JSON/XML Pack 闭环与增量更新** | `ingest_corpus.py` → `apply_kg_pack.py`（含刻意植入段落号笔误与 `--base-kg` 增量）→ 校验与查询 | 隔离识别 `2` 篇独立论文（`deduped_views=3`，预计算 `12` 组跨篇候选对齐）；自动重锚定 `1` 处段落笔误；`validate_and_align_kg.py` 零错通过；`--base-kg` 增量更新 100% 保留原有节点与边 ID；导出 GraphML/JSON-LD/Mermaid 与 `result.json` |
-| **反例陷阱拦截测试**（`kg_draft_trap_example.json`） | 故意植入根 DOI 串用到第二篇、JATS 伪造 `pdf_page: 1`、同篇 JSON+XML 冒充跨篇、无条件 `outperforms` 与编造短引 | `validate_and_align_kg.py` 精准截获 **`5` 类共 `7` 条严重错误**（`root_metadata_bleed_to_secondary`、`fabricated_pdf_page_on_jats_source`、`same_source_multiformat_disguised_as_cross_paper`、`missing_applicability_condition`、`ungrounded_short_quote`） |
-| **真实科研双论文 PDF 实测**（`Gu2018` + `Liu2013`） | 双真实 PDF 语料摄取 + 跨篇图谱构建 + 3 图查询 | 隔离提取 `2` 篇文献，通过校验输出完整跨篇概念对齐、机械/材料不合并边界与 `undetermined_relations`（`honest_status="completed"`） |
+| **双论文 JATS/JSON/XML Pack 闭环与增量更新** | `ingest_corpus.py` → `apply_kg_pack.py`（含 `--base-kg` 防 ID 覆盖与缺失报错）→ 校验与查询 | 隔离识别 `2` 篇独立论文（`deduped_views=3`）；`validate_and_align_kg.py` 零错通过；`--base-kg` 增量更新 100% 保留既有节点与边 ID 且不覆盖已有 `EDGE-003`；导出 GraphML/JSON-LD/Mermaid 与 `result.json` |
+| **反例陷阱拦截测试**（`kg_draft_trap_example.json`） | 故意植入根 DOI 串用到第二篇、JATS 伪造 `pdf_page: 1`、同篇 JSON+XML 冒充跨篇、伪跨篇数值指标节点、无条件 `outperforms` 与编造短引 | `validate_and_align_kg.py` 精准截获 **`6` 类共 `8` 条严重错误**（`root_metadata_bleed_to_secondary`、`fabricated_pdf_page_on_jats_source`、`same_source_multiformat_disguised_as_cross_paper`、`illegal_cross_paper_condition_or_finding_merge`、`missing_applicability_condition`、`ungrounded_short_quote`） |
+| **全量对抗与边界回归套件**（`python -B scripts/self_test.py`） | 覆盖禁用 `co_occurs_with` 防静默改写、单边证据跨篇 `outperforms` 拦截、双论文单篇覆盖禁标 `completed`、子目录/说明 `.md` 隔离、中文+CRLF、损坏 JSON/PDF 降级、JATS `<fig>` 题注与 `<front>` 标题隔离、`max_hops=0`、缺省运行 Q1–Q4、未知 `query_type` 阻断、Python 3.9 文件写入兼容、`NaN`/`1e999` 拦截、严格 `additionalProperties: false` 与嵌套对象投影及校验一致性 | **`17/17` 测试全绿通过**，Harbor 包 `25` 文件 / UTF-8 LF / `0 __pycache__` / `0` 违规后缀 |

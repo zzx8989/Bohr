@@ -21,14 +21,20 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
+from kg_common import dump_strict_json, loads_strict_json, normalize_doi as _ssot_normalize_doi, write_text_lf
+
 
 IGNORED_JSON_NAMES = {
     "case.json",
+    "challenge.json",
+    "config.json",
     "corpus-manifest.json",
     "manifest.json",
     "corpus_index.json",
     "kg_draft.json",
     "kg_draft_example.json",
+    "kg_draft_trap_example.json",
+    "kg_pack.json",
     "knowledge_graph.json",
     "kg_validation_report.json",
     "query_results.json",
@@ -36,6 +42,8 @@ IGNORED_JSON_NAMES = {
     "queries.json",
     "queries_template.json",
     "env_capabilities.json",
+    "package.json",
+    "tsconfig.json",
 }
 
 IGNORED_MD_NAMES = {
@@ -43,12 +51,43 @@ IGNORED_MD_NAMES = {
     "skill.md",
     "submission.md",
     "readme.md",
+    "agents.md",
+    "gemini.md",
     "corpus_summary.md",
     "kg_and_queries_report.md",
     "kg_report_template.md",
     "harbor_contract.md",
     "kg_schema_and_alignment_rules.md",
+    "instructions.md",
+    "instruction.md",
+    "prompt.md",
+    "rubric.md",
+    "criteria.md",
+    "evaluation.md",
+    "contract.md",
+    "notes.md",
+    "changelog.md",
 }
+
+
+def load_json_safe(
+    path: Path,
+    boundaries: list[dict[str, Any]],
+    boundary_type: str,
+    severity: str = "high",
+) -> tuple[Any, bool]:
+    try:
+        return loads_strict_json(path.read_text(encoding="utf-8-sig")), True
+    except (OSError, UnicodeDecodeError, ValueError, json.JSONDecodeError) as exc:
+        boundaries.append(
+            {
+                "type": boundary_type,
+                "severity": severity,
+                "file": path.name,
+                "detail": f"Failed to parse {path.name}: {type(exc).__name__}: {exc}",
+            }
+        )
+        return None, False
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -60,12 +99,7 @@ def sha256_file(path: Path) -> str:
 
 
 def normalize_doi(doi: Any) -> str | None:
-    if not doi or not isinstance(doi, str):
-        return None
-    cleaned = doi.strip()
-    cleaned = re.sub(r"^https?://(dx\.)?doi\.org/", "", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"^doi:\s*", "", cleaned, flags=re.IGNORECASE)
-    return cleaned.strip() or None
+    return _ssot_normalize_doi(doi)
 
 
 def normalize_title_key(title: Any) -> str | None:
@@ -149,6 +183,18 @@ def parse_jats_xml(path: Path) -> dict[str, Any]:
     year: str | None = None
     explicit_source_id: str | None = root.attrib.get("id") or root.attrib.get("source_id")
 
+    # Extract title and authors specifically from front/article-meta first so ref-list titles never bleed
+    for meta in root.iter():
+        if local_tag(meta.tag).lower() in {"article-meta", "front"}:
+            for sub in meta.iter():
+                if local_tag(sub.tag).lower() == "article-title" and not title:
+                    val = normalize_ws("".join(sub.itertext()))
+                    if val:
+                        title = val
+                        break
+            if title:
+                break
+
     for el in root.iter():
         t = local_tag(el.tag).lower()
         if t == "article-id":
@@ -159,7 +205,6 @@ def parse_jats_xml(path: Path) -> dict[str, Any]:
             elif pub_type in {"source-id", "manuscript", "publisher-id"} and val and not explicit_source_id:
                 explicit_source_id = val
         elif t == "article-title" and not title:
-            # Prefer article-meta/title-group/article-title over ref-list titles
             val = normalize_ws("".join(el.itertext()))
             if val:
                 title = val
@@ -254,6 +299,9 @@ def parse_jats_xml(path: Path) -> dict[str, Any]:
                         "pdf_page": None,
                     }
                 )
+            elif ct in {"fig", "table-wrap", "caption", "list", "list-item", "boxed-text", "disp-quote"}:
+                sub_id = child.attrib.get("id") or default_sec_id
+                collect_paragraphs_from_container(child, sub_id, default_sec_title)
 
     for top in root.iter():
         tt = local_tag(top.tag).lower()
@@ -414,7 +462,7 @@ def extract_paragraphs_from_json_obj(data: Any, default_source_id: str | None = 
 
 def parse_material_json_file(path: Path) -> dict[str, Any]:
     raw_bytes = path.read_bytes()
-    data = json.loads(raw_bytes.decode("utf-8-sig"))
+    data = loads_strict_json(raw_bytes.decode("utf-8-sig"))
     meta_block = data.get("metadata") if isinstance(data, dict) and isinstance(data.get("metadata"), dict) else {}
     top_dict = data if isinstance(data, dict) else {}
 
@@ -528,38 +576,57 @@ def parse_pdf_file(path: Path) -> dict[str, Any]:
     title: str | None = None
     doi: str | None = None
 
+    def _pdf_error_result(exc: Exception) -> dict[str, Any]:
+        return {
+            "file": path.name,
+            "format": "pdf_unparsed",
+            "sha256": sha256_bytes(raw_bytes),
+            "explicit_source_id": None,
+            "doi": None,
+            "title": None,
+            "authors": [],
+            "year": None,
+            "license": None,
+            "has_authentic_pdf_pages": True,
+            "parse_error": f"{type(exc).__name__}: {exc}",
+            "paragraphs": [],
+        }
+
     try:
         import fitz  # type: ignore
 
-        doc = fitz.open(str(path))
-        backend = "pymupdf_fitz"
-        meta = doc.metadata or {}
-        if meta.get("title"):
-            title = normalize_ws(str(meta["title"])) or None
-        for page_idx in range(len(doc)):
-            page_no = page_idx + 1
-            blocks = doc[page_idx].get_text("blocks")
-            p_counter = 0
-            for b in blocks:
-                if len(b) >= 5 and (len(b) < 7 or b[6] == 0):
-                    txt = normalize_ws(str(b[4]))
-                    if len(txt) < 25:
-                        continue
-                    if not doi:
-                        m = re.search(r"\b(10\.\d{4,9}/[-._;()/:A-Z0-9]+)\b", txt, flags=re.IGNORECASE)
-                        if m:
-                            doi = normalize_doi(m.group(1))
-                    p_counter += 1
-                    paragraphs.append(
-                        {
-                            "paragraph_id": f"pdf-p{page_no}-b{p_counter}",
-                            "section_id": f"page-{page_no}",
-                            "section_title": f"PDF Page {page_no}",
-                            "text": txt,
-                            "pdf_page": page_no,
-                        }
-                    )
-        doc.close()
+        try:
+            doc = fitz.open(str(path))
+            backend = "pymupdf_fitz"
+            meta = doc.metadata or {}
+            if meta.get("title"):
+                title = normalize_ws(str(meta["title"])) or None
+            for page_idx in range(len(doc)):
+                page_no = page_idx + 1
+                blocks = doc[page_idx].get_text("blocks")
+                p_counter = 0
+                for b in blocks:
+                    if len(b) >= 5 and (len(b) < 7 or b[6] == 0):
+                        txt = normalize_ws(str(b[4]))
+                        if len(txt) < 25:
+                            continue
+                        if not doi:
+                            m = re.search(r"\b(10\.\d{4,9}/[-._;()/:A-Z0-9]+)\b", txt, flags=re.IGNORECASE)
+                            if m:
+                                doi = normalize_doi(m.group(1))
+                        p_counter += 1
+                        paragraphs.append(
+                            {
+                                "paragraph_id": f"pdf-p{page_no}-b{p_counter}",
+                                "section_id": f"page-{page_no}",
+                                "section_title": f"PDF Page {page_no}",
+                                "text": txt,
+                                "pdf_page": page_no,
+                            }
+                        )
+            doc.close()
+        except Exception as exc:
+            return _pdf_error_result(exc)
     except ImportError:
         try:
             from pypdf import PdfReader  # type: ignore
@@ -587,20 +654,22 @@ def parse_pdf_file(path: Path) -> dict[str, Any]:
                         }
                     )
         except Exception as exc:
-            return {
-                "file": path.name,
-                "format": "pdf_unparsed",
-                "sha256": sha256_bytes(raw_bytes),
-                "explicit_source_id": None,
-                "doi": None,
-                "title": None,
-                "authors": [],
-                "year": None,
-                "license": None,
-                "has_authentic_pdf_pages": True,
-                "parse_error": f"{type(exc).__name__}: {exc}",
-                "paragraphs": [],
-            }
+            return _pdf_error_result(exc)
+    except Exception as exc:
+        return {
+            "file": path.name,
+            "format": "pdf_unparsed",
+            "sha256": sha256_bytes(raw_bytes),
+            "explicit_source_id": None,
+            "doi": None,
+            "title": None,
+            "authors": [],
+            "year": None,
+            "license": None,
+            "has_authentic_pdf_pages": True,
+            "parse_error": f"{type(exc).__name__}: {exc}",
+            "paragraphs": [],
+        }
 
     return {
         "file": path.name,
@@ -618,7 +687,7 @@ def parse_pdf_file(path: Path) -> dict[str, Any]:
 
 
 def parse_manifest(manifest_path: Path) -> list[dict[str, Any]]:
-    raw = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+    raw = loads_strict_json(manifest_path.read_text(encoding="utf-8-sig"))
     entries_raw: list[Any] = []
     if isinstance(raw, list):
         entries_raw = raw
@@ -724,19 +793,30 @@ def ingest_directory(input_dir: Path, case_json_path: Path | None = None) -> dic
         "authors": [],
     }
     if resolved_case_path.exists():
-        case_data = json.loads(resolved_case_path.read_text(encoding="utf-8-sig"))
-        c_meta = case_data.get("metadata") if isinstance(case_data.get("metadata"), dict) else {}
-        r_doi = normalize_doi(case_data.get("doi") or c_meta.get("doi"))
-        r_title = case_data.get("title") or c_meta.get("title")
-        r_authors = normalize_authors(case_data.get("authors") or c_meta.get("authors"))
-        if r_doi or r_title or r_authors:
-            root_case_metadata = {
-                "present": True,
-                "scope": "primary_only_strictly_forbidden_on_secondary",
-                "doi": r_doi,
-                "title": str(r_title).strip() if r_title else None,
-                "authors": r_authors,
-            }
+        loaded_case, ok_case = load_json_safe(resolved_case_path, boundaries, "invalid_case_json", severity="high")
+        if ok_case and isinstance(loaded_case, dict):
+            case_data = loaded_case
+            c_meta = case_data.get("metadata") if isinstance(case_data.get("metadata"), dict) else {}
+            r_doi = normalize_doi(case_data.get("doi") or c_meta.get("doi"))
+            r_title = case_data.get("title") or c_meta.get("title")
+            r_authors = normalize_authors(case_data.get("authors") or c_meta.get("authors"))
+            if r_doi or r_title or r_authors:
+                root_case_metadata = {
+                    "present": True,
+                    "scope": "primary_only_strictly_forbidden_on_secondary",
+                    "doi": r_doi,
+                    "title": str(r_title).strip() if r_title else None,
+                    "authors": r_authors,
+                }
+        elif ok_case and loaded_case is not None:
+            boundaries.append(
+                {
+                    "type": "invalid_case_json",
+                    "severity": "high",
+                    "file": resolved_case_path.name,
+                    "detail": f"{resolved_case_path.name} must be a JSON object, got {type(loaded_case).__name__}.",
+                }
+            )
 
     # 2. Load corpus-manifest.json if present
     manifest_path = input_dir / "corpus-manifest.json"
@@ -745,7 +825,25 @@ def ingest_directory(input_dir: Path, case_json_path: Path | None = None) -> dic
 
     manifest_entries: list[dict[str, Any]] = []
     if manifest_path.exists():
-        manifest_entries = parse_manifest(manifest_path)
+        try:
+            manifest_entries = parse_manifest(manifest_path)
+        except (OSError, UnicodeDecodeError, ValueError, json.JSONDecodeError) as exc:
+            boundaries.append(
+                {
+                    "type": "invalid_manifest_json",
+                    "severity": "high",
+                    "file": manifest_path.name,
+                    "detail": f"Failed to parse {manifest_path.name}: {type(exc).__name__}: {exc}",
+                }
+            )
+    else:
+        boundaries.append(
+            {
+                "type": "missing_corpus_manifest",
+                "severity": "low",
+                "detail": "No corpus-manifest.json found; paper metadata and view grouping inferred from individual files.",
+            }
+        )
 
     # Canonical sources dictionary keyed by source_id
     sources: dict[str, dict[str, Any]] = {}
@@ -814,9 +912,17 @@ def ingest_directory(input_dir: Path, case_json_path: Path | None = None) -> dic
                 return sid
         return None
 
-    # 3. Discover candidate corpus files in deterministic priority order:
-    # primary-material / secondary-material -> publisher XMLs -> other specific files -> combined material.json last
-    all_files = sorted([p for p in input_dir.iterdir() if p.is_file()], key=lambda p: p.name.lower())
+    # 3. Discover candidate corpus files recursively (skipping hidden dirs, skill/output artifacts, and instruction files)
+    manifest_bound_names = {fname for s in sources.values() for fname in s["bound_files"]}
+    all_files = sorted(
+        [
+            p
+            for p in input_dir.rglob("*")
+            if p.is_file()
+            and not any(part.startswith(".") or part == "__pycache__" for part in p.relative_to(input_dir).parts)
+        ],
+        key=lambda p: p.relative_to(input_dir).as_posix().lower(),
+    )
     specific_files: list[Path] = []
     xml_files: list[Path] = []
     combined_index_files: list[Path] = []
@@ -826,6 +932,16 @@ def ingest_directory(input_dir: Path, case_json_path: Path | None = None) -> dic
         if low in IGNORED_JSON_NAMES or low in IGNORED_MD_NAMES:
             continue
         if low.startswith("kg_") or low.endswith("_report.md") or low.endswith(".graphml") or low.endswith(".pyc"):
+            continue
+        if manifest_bound_names and f.suffix.lower() in {".md", ".txt"} and not low.endswith(".xml.txt") and f.name not in manifest_bound_names:
+            boundaries.append(
+                {
+                    "type": "ignored_unlisted_text_file",
+                    "severity": "low",
+                    "file": f.relative_to(input_dir).as_posix(),
+                    "detail": "Ignored unlisted .md/.txt file because corpus-manifest.json explicitly declares corpus files.",
+                }
+            )
             continue
         if low == "material.json":
             combined_index_files.append(f)
@@ -934,8 +1050,8 @@ def ingest_directory(input_dir: Path, case_json_path: Path | None = None) -> dic
             boundaries.append(
                 {
                     "type": "file_parse_failure",
-                    "severity": "medium",
-                    "file": fpath.name,
+                    "severity": "high",
+                    "file": fpath.relative_to(input_dir).as_posix(),
                     "detail": f"Failed to parse {fpath.name}: {type(exc).__name__}: {exc}",
                 }
             )
@@ -1318,6 +1434,8 @@ def render_corpus_summary_md(corpus: dict[str, Any]) -> str:
                 "",
                 "## 2.5 Cross-Paper Candidate Alignment & Boundary Signals (Pre-Computed)",
                 "",
+                "> **Candidate Only (Lexical Heuristic)**: Term overlaps and nearby numeric cues below are lexical prompts only — always verify semantic equivalence and experimental conditions against the actual source paragraphs before merging or separating.",
+                "",
                 "| Candidate Term | Papers | Divergent Numeric Conditions? | Per-Paper Anchors (`source_id: pids`) |",
                 "|---|---:|---|---|",
             ]
@@ -1364,13 +1482,10 @@ def main() -> int:
     corpus = ingest_directory(in_dir, case_json_path=case_p)
 
     out_path = Path(args.out)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(corpus, ensure_ascii=False, indent=2), encoding="utf-8")
+    dump_strict_json(out_path, corpus)
 
     if args.out_md:
-        md_path = Path(args.out_md)
-        md_path.parent.mkdir(parents=True, exist_ok=True)
-        md_path.write_text(render_corpus_summary_md(corpus), encoding="utf-8")
+        write_text_lf(args.out_md, render_corpus_summary_md(corpus))
 
     print(
         json.dumps(
@@ -1395,7 +1510,14 @@ def main() -> int:
             indent=2,
         )
     )
-    return 0 if corpus["canonical_source_count"] > 0 else 1
+    has_fatal_input_boundary = any(
+        b.get("type") in {"invalid_case_json", "invalid_manifest_json", "empty_corpus"}
+        for b in corpus.get("ingestion_boundaries", [])
+    )
+    has_usable_paragraphs = corpus["total_paragraph_count"] > 0
+    return 0 if (corpus["canonical_source_count"] > 0 and has_usable_paragraphs and not any(
+        b.get("type") in {"invalid_case_json", "invalid_manifest_json"} for b in corpus.get("ingestion_boundaries", [])
+    )) else 1
 
 
 if __name__ == "__main__":

@@ -26,6 +26,8 @@ from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape as xml_escape
 
+from kg_common import ALLOWED_QUERY_TYPES, dump_strict_json, load_strict_json, write_text_lf
+
 
 def build_default_queries(kg: dict[str, Any]) -> list[dict[str, Any]]:
     """Construct 4 tailored queries grounded in the actual graph structure when no custom file is given."""
@@ -79,6 +81,147 @@ def build_default_queries(kg: dict[str, Any]) -> list[dict[str, Any]]:
             "parameters": {"check_xml_formulas": True},
         },
     ]
+
+
+def _normalize_ev_list(raw_ev: Any) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    if not isinstance(raw_ev, list):
+        return out
+    for idx, ev in enumerate(raw_ev, start=1):
+        if not isinstance(ev, dict):
+            continue
+        sid = str(ev.get("source_id") or ev.get("source") or "unknown").strip()
+        pid = str(ev.get("paragraph_id") or ev.get("pid") or f"p{idx}").strip()
+        quote = str(ev.get("short_quote") or ev.get("quote") or "").strip()
+        strength = str(ev.get("evidence_strength") or ev.get("strength") or "author_interpretation").strip()
+        item = dict(ev)
+        item.update(
+            {
+                "source_id": sid,
+                "paragraph_id": pid,
+                "short_quote": quote,
+                "evidence_strength": strength,
+                "pdf_page": ev.get("pdf_page"),
+            }
+        )
+        out.append(item)
+    return out
+
+
+def normalize_kg_for_query(kg: dict[str, Any]) -> dict[str, Any]:
+    """Normalize both validated KGs and raw pack-shaped KGs before querying/exporting."""
+    norm = dict(kg)
+    norm_nodes: list[dict[str, Any]] = []
+    for idx, raw_n in enumerate(kg.get("nodes") or [], start=1):
+        if not isinstance(raw_n, dict):
+            continue
+        nid = str(raw_n.get("id") or f"N-{idx}").strip()
+        ev = _normalize_ev_list(raw_n.get("evidence"))
+        sids = list(dict.fromkeys([str(s) for s in (raw_n.get("source_ids") or [e["source_id"] for e in ev]) if s]))
+        n = dict(raw_n)
+        n.update(
+            {
+                "id": nid,
+                "canonical_name": str(raw_n.get("canonical_name") or raw_n.get("name") or raw_n.get("label") or nid),
+                "entity_type": str(raw_n.get("entity_type") or raw_n.get("type") or "method"),
+                "node_scope": str(
+                    raw_n.get("node_scope")
+                    or raw_n.get("scope")
+                    or ("cross_paper_shared_concept" if len(sids) > 1 else "paper_specific_instance")
+                ),
+                "mention_role": str(
+                    raw_n.get("mention_role")
+                    or raw_n.get("role")
+                    or ("shared_domain_concept" if len(sids) > 1 else "author_primary_work")
+                ),
+                "aliases": list(raw_n.get("aliases"))
+                if isinstance(raw_n.get("aliases"), list)
+                else ([str(raw_n["aliases"])] if isinstance(raw_n.get("aliases"), str) and raw_n["aliases"].strip() else []),
+                "evidence": ev,
+                "source_ids": sids,
+            }
+        )
+        norm_nodes.append(n)
+
+    norm_edges: list[dict[str, Any]] = []
+    for idx, raw_e in enumerate(kg.get("edges") or [], start=1):
+        if not isinstance(raw_e, dict):
+            continue
+        eid = str(raw_e.get("id") or f"E-{idx}").strip()
+        ev = _normalize_ev_list(raw_e.get("evidence"))
+        sids = list(dict.fromkeys([str(s) for s in (raw_e.get("source_ids") or [x["source_id"] for x in ev]) if s]))
+        e = dict(raw_e)
+        e.update(
+            {
+                "id": eid,
+                "source": str(raw_e.get("source") or ""),
+                "target": str(raw_e.get("target") or ""),
+                "relation_type": str(raw_e.get("relation_type") or raw_e.get("rel") or "related_to"),
+                "applicability_condition": str(raw_e.get("applicability_condition") or raw_e.get("condition") or ""),
+                "evidence": ev,
+                "source_ids": sids,
+            }
+        )
+        norm_edges.append(e)
+
+    ledger = dict(kg.get("alignment_ledger") or {})
+    norm_merged: list[dict[str, Any]] = []
+    for idx, mc in enumerate(ledger.get("merged_concepts") or [], start=1):
+        if not isinstance(mc, dict):
+            continue
+        cid = str(mc.get("concept_node_id") or mc.get("id") or f"MC-{idx}")
+        m = dict(mc)
+        m.update(
+            {
+                "concept_node_id": cid,
+                "canonical_name": str(mc.get("canonical_name") or mc.get("name") or cid),
+                "entity_type": str(mc.get("entity_type") or mc.get("type") or "method"),
+                "merge_basis": str(mc.get("merge_basis") or mc.get("basis") or ""),
+                "supporting_evidence": _normalize_ev_list(mc.get("supporting_evidence")),
+            }
+        )
+        norm_merged.append(m)
+
+    norm_non_merged: list[dict[str, Any]] = []
+    for idx, nm in enumerate(ledger.get("non_merged_boundaries") or [], start=1):
+        if not isinstance(nm, dict):
+            continue
+        b = dict(nm)
+        b.update(
+            {
+                "boundary_id": str(nm.get("boundary_id") or nm.get("id") or f"NMB-{idx}"),
+                "candidate_term": str(nm.get("candidate_term") or nm.get("term") or ""),
+                "kept_separate_node_ids": list(nm.get("kept_separate_node_ids") or nm.get("nodes"))
+                if isinstance(nm.get("kept_separate_node_ids") or nm.get("nodes"), list)
+                else [],
+                "non_merge_reason": str(nm.get("non_merge_reason") or nm.get("reason") or ""),
+                "comparison_dimension": str(nm.get("comparison_dimension") or nm.get("dimension") or ""),
+                "boundary_explanation": str(nm.get("boundary_explanation") or nm.get("explanation") or ""),
+            }
+        )
+        norm_non_merged.append(b)
+
+    norm_undet: list[dict[str, Any]] = []
+    for idx, ur in enumerate(kg.get("undetermined_relations") or [], start=1):
+        if not isinstance(ur, dict):
+            continue
+        u = dict(ur)
+        u.update(
+            {
+                "id": str(ur.get("id") or f"UNDET-{idx}"),
+                "subject_node_id": ur.get("subject_node_id") or ur.get("subject"),
+                "object_node_id": ur.get("object_node_id") or ur.get("object"),
+                "candidate_relation": str(ur.get("candidate_relation") or ur.get("rel") or "related_to"),
+                "reason_undetermined": str(ur.get("reason_undetermined") or ur.get("reason") or ""),
+            }
+        )
+        norm_undet.append(u)
+
+    norm["nodes"] = norm_nodes
+    norm["edges"] = norm_edges
+    norm["alignment_ledger"] = {"merged_concepts": norm_merged, "non_merged_boundaries": norm_non_merged}
+    norm["undetermined_relations"] = norm_undet
+    return norm
 
 
 class GraphIndex:
@@ -183,7 +326,8 @@ def run_single_query(g: GraphIndex, q: dict[str, Any]) -> dict[str, Any]:
     qtype = str(q.get("query_type") or "multi_hop_mechanism_to_finding").strip()
     params = q.get("parameters") if isinstance(q.get("parameters"), dict) else {}
     kw = str(params.get("keyword") or "").strip().lower()
-    max_hops = int(params.get("max_hops") or 2)
+    raw_hops = params.get("max_hops")
+    max_hops = max(0, int(raw_hops)) if raw_hops is not None else 2
 
     ledger = g.kg.get("alignment_ledger", {})
     all_merged = ledger.get("merged_concepts", [])
@@ -437,7 +581,7 @@ def run_single_query(g: GraphIndex, q: dict[str, Any]) -> dict[str, Any]:
             f"({len(matched_nodes)} nodes, {len(matched_edges)} edges; {len(undetermined_hit)} undetermined boundary links)."
         )
 
-    else:  # provenance_and_role_audit / general ego query
+    elif qtype == "provenance_and_role_audit":
         cited_nodes = [nid for nid, n in g.nodes.items() if n["mention_role"] == "cited_work_mention"]
         xml_nodes: list[str] = []
         for nid, n in g.nodes.items():
@@ -464,6 +608,8 @@ def run_single_query(g: GraphIndex, q: dict[str, Any]) -> dict[str, Any]:
             f"cited-work mention node(s) from primary experimental claims and cross-checked {len(xml_nodes)} "
             f"node(s) anchored to JATS publisher XML inline formula/sub/superscript markup."
         )
+    else:
+        raise ValueError(f"Unsupported query_type '{qtype}'. Allowed: {sorted(ALLOWED_QUERY_TYPES)}")
 
     evidence = g.collect_evidence(matched_nodes, matched_edges)
     return {
@@ -532,8 +678,7 @@ def export_graphml(kg: dict[str, Any], out_path: Path) -> None:
             ]
         )
     lines.extend(["  </graph>", "</graphml>"])
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    write_text_lf(out_path, "\n".join(lines) + "\n")
 
 
 def export_jsonld(kg: dict[str, Any], out_path: Path) -> None:
@@ -583,8 +728,7 @@ def export_jsonld(kg: dict[str, Any], out_path: Path) -> None:
             for e in kg.get("edges", [])
         ],
     }
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+    dump_strict_json(out_path, doc)
 
 
 def render_mermaid_preview(kg: dict[str, Any], max_edges: int = 24) -> list[str]:
@@ -764,29 +908,48 @@ def main() -> int:
     parser.add_argument("--example-banner", action="store_true", help="Prepend Example Only banner in Markdown report.")
     args = parser.parse_args()
 
-    kg = json.loads(Path(args.kg).read_text(encoding="utf-8-sig"))
+    try:
+        raw_kg = load_strict_json(args.kg)
+    except (OSError, UnicodeDecodeError, ValueError, json.JSONDecodeError) as exc:
+        print(json.dumps({"status": "error", "message": f"Failed to load KG '{args.kg}': {type(exc).__name__}: {exc}"}, ensure_ascii=False), file=sys.stderr)
+        return 2
+    kg = normalize_kg_for_query(raw_kg)
     defaults = build_default_queries(kg)
 
     queries_to_run: list[dict[str, Any]] = []
-    if args.queries and Path(args.queries).exists():
-        raw_q = json.loads(Path(args.queries).read_text(encoding="utf-8-sig"))
+    if args.queries:
+        try:
+            raw_q = load_strict_json(args.queries, allow_list=True)
+        except (OSError, UnicodeDecodeError, ValueError, json.JSONDecodeError) as exc:
+            print(json.dumps({"status": "error", "message": f"Failed to load queries '{args.queries}': {type(exc).__name__}: {exc}"}, ensure_ascii=False), file=sys.stderr)
+            return 2
         if isinstance(raw_q, dict) and isinstance(raw_q.get("queries"), list):
             queries_to_run = list(raw_q["queries"])
         elif isinstance(raw_q, list):
             queries_to_run = list(raw_q)
+        else:
+            print(json.dumps({"status": "error", "message": "--queries JSON must be a list or an object with a 'queries' list."}, ensure_ascii=False), file=sys.stderr)
+            return 2
 
-    # Guarantee at least 3 executed queries per Reading 15 specification
-    existing_types = {q.get("query_type") for q in queries_to_run if isinstance(q, dict)}
-    for dq in defaults:
-        if len(queries_to_run) >= 3:
-            break
-        if dq["query_type"] not in existing_types:
-            queries_to_run.append(dq)
-    if len(queries_to_run) < 3:
-        queries_to_run.extend(defaults[: 3 - len(queries_to_run)])
+    if not args.queries:
+        queries_to_run = list(defaults)
+    else:
+        # Guarantee at least 3 executed queries when custom --queries has < 3 entries
+        existing_types = {q.get("query_type") for q in queries_to_run if isinstance(q, dict)}
+        for dq in defaults:
+            if len(queries_to_run) >= 3:
+                break
+            if dq["query_type"] not in existing_types:
+                queries_to_run.append(dq)
+        if len(queries_to_run) < 3:
+            queries_to_run.extend(defaults[: 3 - len(queries_to_run)])
 
     g = GraphIndex(kg)
-    executed = [run_single_query(g, q) for q in queries_to_run]
+    try:
+        executed = [run_single_query(g, q) for q in queries_to_run]
+    except ValueError as exc:
+        print(json.dumps({"status": "error", "message": f"{type(exc).__name__}: {exc}"}, ensure_ascii=False), file=sys.stderr)
+        return 2
 
     query_bundle = {
         "case_id": kg.get("case_id"),
@@ -795,8 +958,7 @@ def main() -> int:
     }
 
     out_q_path = Path(args.out_queries)
-    out_q_path.parent.mkdir(parents=True, exist_ok=True)
-    out_q_path.write_text(json.dumps(query_bundle, ensure_ascii=False, indent=2), encoding="utf-8")
+    dump_strict_json(out_q_path, query_bundle)
 
     out_gml_path = Path(args.out_graphml)
     export_graphml(kg, out_gml_path)
@@ -807,8 +969,7 @@ def main() -> int:
         export_jsonld(kg, out_jsonld_path)
 
     out_md_path = Path(args.out_md)
-    out_md_path.parent.mkdir(parents=True, exist_ok=True)
-    out_md_path.write_text(render_report_md(kg, query_bundle, is_example=args.example_banner), encoding="utf-8")
+    write_text_lf(out_md_path, render_report_md(kg, query_bundle, is_example=args.example_banner))
 
     print(
         json.dumps(

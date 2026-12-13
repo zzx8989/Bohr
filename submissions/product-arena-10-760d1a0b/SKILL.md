@@ -35,11 +35,11 @@ description: >-
 
 ## 3. 依赖与路径约定
 
-- **Python 环境**：Python 3.9+（核心摄取、Pack 编译、校验对齐、图查询与 GraphML/JSON-LD 导出脚本**仅使用 Python 标准库**，零第三方依赖；仅读取真实 `.pdf` 时自适应调用环境预装 `fitz` 或 `pypdf`）。
-- **路径规则与极速预算铁律（Harbor 64 请求 / 900 秒限制）**：
+- **Python 环境**：Python 3.9+（核心摄取、Pack 编译、校验对齐、图查询与 GraphML/JSON-LD 导出脚本**仅使用 Python 标准库**，零第三方依赖；仅读取真实 `.pdf` 时依赖容器预装 `fitz` 或 `pypdf`，若均缺失则诚实记录 `pdf_parse_error` 边界并降级 `status`）。
+- **路径规则与极速预算铁律（Harbor 64 请求 / 900 秒 / 单次响应 ≤ 16,384 tokens 含推理）**：
   - 设 `<SKILL_DIR>` 为当前读取到本 `SKILL.md` 所在的真实目录（可能位于 `/skills/weekly-skill`、`/app/submission` 或 `.dsh/skills/literature-knowledge-graph`）。
   - **严禁探索 Skill 目录与冗余查源码**：禁止列举 `<SKILL_DIR>` 目录、禁止读取 `references/`、`templates/`、`examples/`、`.py` 源码或 `Select-String` 查实现——所有 CLI 参数、合法枚举值与紧凑 `kg_pack.json` / `queries.json` 规范均已完整内联于下方，读完输入后直接执行步骤 1！
-  - **通过即停机（STOP IMMEDIATELY）**：一旦步骤 1–4 全部返回退出码 `0`（校验零严重错误、图查询与 GraphML/JSON-LD 导出完成、`result.json` 已落盘），**严禁自行编写额外的二次核验脚本或润色脚本**，立刻输出简明总结结束任务！
+  - **真正完备再停机（STOP ONLY WHEN TRULY COMPLETE）**：不可只看命令行退出码为 `0` 就停机！必须确认 `/app/output/result.json` 满足：① `status == "completed"`；② `run_status.covered_source_ids` 覆盖语料中全部规范论文（`missing_corpus_source_ids` 为空）；③ 任务指定查询（或默认 4 套查询）均已实际返回结果。若为 `partial` 或 `failed` 且仍有预算，先针对性补齐再重跑；若遇不可恢复输入缺损（如缺失/损坏文件），仍须运行 `build_result_json.py`（或 `--status partial` / `failed`）诚实落盘后再停机。
   - **早存盘策略**：先用核心高价值实体与关系跑通步骤 1–4 落盘 `/app/output/knowledge_graph.json`、`query_results.json`、`result.json`，再视剩余步数增量扩展（可用 `--base-kg` 锁定已有 ID）。
 
 ## 4. 标准执行流程（4-Step Fast Pack Closed-Loop Workflow）
@@ -125,13 +125,14 @@ python -B "<SKILL_DIR>/scripts/ingest_corpus.py" \
 允许的 `non_merged_boundaries[].reason`：`different_sample_or_condition`、`homonym_conflict`、`conflicting_findings`、`different_model_or_dataset_instance`、`cited_vs_primary_scope`、`insufficient_alignment_evidence`。
 `in_source_conflicts` 条目格式：`{"source_id": "paper-primary", "detail": "冲突或条件限制说明"}`。
 
-运行 Pack 编译脚本（若做增量更新追加 `--base-kg <prior_knowledge_graph.json>`）：
+运行 Pack 编译脚本（若做增量更新，**步骤 2 与步骤 3 均须追加 `--base-kg <prior_knowledge_graph.json>`** 以保留既有节点/边 ID 并执行增量审计）：
 ```bash
 python -B "<SKILL_DIR>/scripts/apply_kg_pack.py" \
   --corpus /app/work/corpus_index.json \
   --pack /app/work/kg_pack.json \
   --out-draft /app/work/kg_draft.json
 ```
+（注意：请使用上列允许的精确枚举值；`apply_kg_pack.py` 仅做显式同义词映射，不再静默改写非法 `entity_type`、`relation_type` 或 `evidence_strength`，以便步骤 3 精准拦截。）
 
 ### 步骤 3：确定性防坑校验与跨篇对齐审计
 ```bash
@@ -141,18 +142,21 @@ python -B "<SKILL_DIR>/scripts/validate_and_align_kg.py" \
   --out-kg /app/output/knowledge_graph.json \
   --out-report /app/work/kg_validation_report.json
 ```
+（若在步骤 2 传入了 `--base-kg <prior_knowledge_graph.json>`，此处同样追加 `--base-kg <prior_knowledge_graph.json>`。）
 若返回非零退出码（`critical_error_count > 0`），按 `kg_validation_report.json` 定位具体错误修改 `kg_pack.json` 后重跑步骤 2–3 直至零严重错误。
 
 ### 步骤 4：执行 ≥ 3 个图查询、导出标准图谱并组装 `result.json`
-1. 若 `/input/task.md` 或 `case.json` 提出了特定查询问题，编写 `/app/work/queries.json`（列表格式：`[{"query_id":"Q1","title":"...","question":"...","query_type":"keyword_evidence_subgraph","parameters":{"keywords":["..."],"max_hops":2}}]`；支持 `cross_paper_concept_and_boundary`、`multi_hop_mechanism_to_finding`、`conflict_and_undetermined_audit`、`provenance_and_role_audit`、`keyword_evidence_subgraph`、`entity_shortest_paths`（参数 `start_keyword`/`end_keyword`））并通过 `--queries /app/work/queries.json` 传入；否则自动运行内置 4 套科研查询：
+1. 若 `/input/task.md` 或 `case.json` 提出了特定查询问题，编写 `/app/work/queries.json`（列表格式：`[{"query_id":"Q1","title":"...","question":"...","query_type":"keyword_evidence_subgraph","parameters":{"keywords":["..."],"max_hops":2}}]`；仅支持 `cross_paper_concept_and_boundary`、`multi_hop_mechanism_to_finding`、`conflict_and_undetermined_audit`、`provenance_and_role_audit`、`keyword_evidence_subgraph`、`entity_shortest_paths`（参数 `start_keyword`/`end_keyword`））并通过 `--queries /app/work/queries.json` 传入（缺省时自动运行内置 4 套科研查询）：
 ```bash
 python -B "<SKILL_DIR>/scripts/query_and_export_kg.py" \
   --kg /app/output/knowledge_graph.json \
+  --queries /app/work/queries.json \
   --out-queries /app/output/query_results.json \
   --out-graphml /app/output/knowledge_graph.graphml \
   --out-jsonld /app/output/knowledge_graph.jsonld \
   --out-md /app/output/kg_and_queries_report.md
 ```
+（若未创建 `/app/work/queries.json`，移除 `--queries /app/work/queries.json` 行即可自动执行内置 4 套查询。）
 2. 组装 Harbor 合规 `/app/output/result.json`：
 ```bash
 python -B "<SKILL_DIR>/scripts/build_result_json.py" \
@@ -175,7 +179,7 @@ python -B "<SKILL_DIR>/scripts/build_result_json.py" \
 | **同篇多文件视图伪装跨篇** | `secondary-material.json` 与 `secondary-publisher.xml` 或 `material.json` 混用 | `ingest_corpus.py` 按哈希/DOI/标题归并至单一 `source_id`，禁止将多视图计为跨篇对齐。 |
 | **同术语不同样品/条件/冲突结论** | 预计算表标出 `has_divergent_numeric_conditions=true` | 抽象概念合并入 `merged_concepts`，各自样品/条件/数值保留为 `paper_specific_instance` 并登记 `non_merged_boundaries` 与 `undetermined_relations`。 |
 | **图像像素/附件/原始数据缺失** | 正文提及补充图表或底层数据但包内无附件 | 记入 `unreported_items`，绝不推算或补全未报告数值。 |
-| **基础 PDF 解析缺失或加密** | 容器无 `fitz/pypdf` 或 PDF 加密 | `ingest_corpus.py` 写入 `ingestion_boundaries`，`build_result_json.py` 诚实置 `status="partial"` 或 `"failed"`。 |
+| **基础 PDF 解析缺失或加密 / 前置步骤失败** | 容器无 `fitz/pypdf`、PDF 加密或前置报错 | `ingest_corpus.py` 写入 `ingestion_boundaries`；即使无法产出完整图谱，仍可通过 `--status partial`/`failed` 运行 `build_result_json.py` 诚实记录边界并落盘 `result.json`。 |
 
 ## 6. 最小调用示例（Example Only）
 

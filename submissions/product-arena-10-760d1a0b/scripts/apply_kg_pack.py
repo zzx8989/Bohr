@@ -18,105 +18,18 @@ import sys
 from pathlib import Path
 from typing import Any
 
-
-INSTANCE_ONLY_TYPES = {"condition", "dataset_or_sample", "finding"}
-ALLOWED_ENTITY_TYPES = {
-    "researcher",
-    "material",
-    "method",
-    "task",
-    "metric",
-    "finding",
-    "dataset_or_sample",
-    "condition",
-}
-ALLOWED_RELATION_TYPES = {
-    "uses",
-    "evaluates_on",
-    "has_metric",
-    "reports_finding",
-    "compares_with",
-    "outperforms",
-    "supports",
-    "contradicts",
-    "requires_condition",
-    "variant_of",
-    "instance_of",
-}
-ENTITY_TYPE_ALIASES = {
-    "author": "researcher",
-    "authors": "researcher",
-    "team": "researcher",
-    "dataset": "dataset_or_sample",
-    "sample": "dataset_or_sample",
-    "specimen": "dataset_or_sample",
-    "substrate": "material",
-    "device": "method",
-    "system": "method",
-    "algorithm": "method",
-    "model": "method",
-    "result": "finding",
-    "conclusion": "finding",
-    "claim": "finding",
-    "parameter": "condition",
-    "regime": "condition",
-    "setting": "condition",
-}
-RELATION_ALIASES = {
-    "use": "uses",
-    "utilizes": "uses",
-    "employs": "uses",
-    "evaluated_on": "evaluates_on",
-    "tested_on": "evaluates_on",
-    "measures": "has_metric",
-    "achieves": "has_metric",
-    "reports": "reports_finding",
-    "finds": "reports_finding",
-    "compares": "compares_with",
-    "compared_with": "compares_with",
-    "exceeds": "outperforms",
-    "surpasses": "outperforms",
-    "requires": "requires_condition",
-    "under_condition": "requires_condition",
-    "depends_on": "requires_condition",
-    "variant": "variant_of",
-    "instance": "instance_of",
-    "is_instance_of": "instance_of",
-}
-
-
-def normalize_for_match(text: str) -> str:
-    if not text:
-        return ""
-    s = text.replace("\u00ad", "").replace("\u00a0", " ")
-    s = s.replace("“", '"').replace("”", '"').replace("’", "'").replace("‘", "'")
-    s = s.replace("–", "-").replace("—", "-").replace("−", "-").replace("\u2010", "-").replace("\u2011", "-")
-    s = re.sub(r"\s+", " ", s).strip()
-    return s
-
-
-def normalize_compact(text: str) -> str:
-    s = normalize_for_match(text).lower()
-    s = s.replace("[formula:", " ").replace("]", " ")
-    s = re.sub(r"[_^{}\s]+", "", s)
-    return s
-
-
-def match_quote_in_para(quote: str, para: dict[str, Any]) -> tuple[bool, str | None]:
-    q_norm = normalize_for_match(quote)
-    if len(q_norm) < 4:
-        return False, None
-    q_low = q_norm.lower()
-    q_cmp = normalize_compact(quote)
-    for field in ("text", "xml_linear_text", "xml_rich_text"):
-        raw = para.get(field) or ""
-        if not raw:
-            continue
-        if q_low in normalize_for_match(raw).lower():
-            return True, field
-        if len(q_cmp) >= 10 and q_cmp in normalize_compact(raw):
-            return True, field
-    return False, None
+from kg_common import (
+    ALLOWED_ENTITY_TYPES,
+    ALLOWED_EVIDENCE_STRENGTHS,
+    ALLOWED_RELATION_TYPES,
+    ENTITY_TYPE_ALIASES,
+    INSTANCE_ONLY_ENTITY_TYPES,
+    RELATION_ALIASES,
+    dump_strict_json,
+    has_specific_numeric_measurement,
+    load_strict_json,
+    quote_matches_paragraph,
+)
 
 
 def build_corpus_lookup(corpus: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, dict[str, Any]]], dict[str, str]]:
@@ -192,15 +105,13 @@ def normalize_evidence_items(
         pid = str(ev.get("paragraph_id") or ev.get("pid") or "").strip()
         quote = str(ev.get("short_quote") or ev.get("quote") or "").strip()
         strength = str(ev.get("evidence_strength") or ev.get("strength") or "direct_experimental").strip()
-        if strength not in {"direct_experimental", "author_interpretation", "background_citation"}:
-            strength = "direct_experimental"
 
         # If edge omitted paper source_id, resolve deterministically by exact quote match across sources (if unique)
         if sid not in sources_by_id and quote:
             hits = []
             for cand_sid, pmap_c in paras_by_source.items():
                 for cand_pid, cand_para in pmap_c.items():
-                    ok, _ = match_quote_in_para(quote, cand_para)
+                    ok, _ = quote_matches_paragraph(quote, cand_para)
                     if ok:
                         hits.append((cand_sid, cand_pid))
                         break
@@ -214,9 +125,9 @@ def normalize_evidence_items(
         para = pmap.get(pid)
 
         # Deterministic same-paper re-anchoring if pid had a typo or was omitted
-        if quote and (para is None or not match_quote_in_para(quote, para)[0]):
+        if quote and (para is None or not quote_matches_paragraph(quote, para)[0]):
             for cand_pid, cand_para in pmap.items():
-                ok, field = match_quote_in_para(quote, cand_para)
+                ok, field = quote_matches_paragraph(quote, cand_para)
                 if ok:
                     if pid != cand_pid:
                         rebound_log.append(
@@ -252,15 +163,17 @@ def normalize_evidence_items(
 
 
 def normalize_entity_type(raw: Any) -> str:
-    t = str(raw or "method").strip().lower().replace("-", "_").replace(" ", "_")
-    t = ENTITY_TYPE_ALIASES.get(t, t)
-    return t if t in ALLOWED_ENTITY_TYPES else "method"
+    if raw is None or str(raw).strip() == "":
+        return "method"
+    t = str(raw).strip().lower().replace("-", "_").replace(" ", "_")
+    return ENTITY_TYPE_ALIASES.get(t, t)
 
 
 def normalize_relation_type(raw: Any) -> str:
-    r = str(raw or "uses").strip().lower().replace("-", "_").replace(" ", "_")
-    r = RELATION_ALIASES.get(r, r)
-    return r if r in ALLOWED_RELATION_TYPES else "uses"
+    if raw is None or str(raw).strip() == "":
+        return ""
+    r = str(raw).strip().lower().replace("-", "_").replace(" ", "_")
+    return RELATION_ALIASES.get(r, r)
 
 
 def compile_kg_pack(
@@ -318,7 +231,7 @@ def compile_kg_pack(
         raw_scope = str(rn.get("node_scope") or rn.get("scope") or "").strip()
         if raw_scope in {"cross_paper_shared_concept", "paper_specific_instance"}:
             nscope = raw_scope
-        elif len(distinct_sids) >= 2 and etype not in INSTANCE_ONLY_TYPES:
+        elif len(distinct_sids) >= 2 and etype not in INSTANCE_ONLY_ENTITY_TYPES:
             nscope = "cross_paper_shared_concept"
         else:
             nscope = "paper_specific_instance"
@@ -333,7 +246,13 @@ def compile_kg_pack(
         else:
             mrole = "author_primary_work"
 
-        aliases = [str(a).strip() for a in (rn.get("aliases") or []) if str(a).strip()]
+        raw_aliases = rn.get("aliases")
+        if isinstance(raw_aliases, str):
+            aliases = [raw_aliases.strip()] if raw_aliases.strip() else []
+        elif isinstance(raw_aliases, list):
+            aliases = [str(a).strip() for a in raw_aliases if str(a).strip()]
+        else:
+            aliases = []
         if cname not in aliases:
             aliases.insert(0, cname)
 
@@ -350,10 +269,15 @@ def compile_kg_pack(
         }
 
         if nid in nodes_map:
-            # Incremental merge into existing node preserving its ID
+            # Incremental merge into existing node preserving its ID and instance boundaries
             prev = nodes_map[nid]
             prev_aliases = list(prev.get("aliases") or [])
             prev["aliases"] = list(dict.fromkeys(prev_aliases + node_obj["aliases"]))
+            if not prev.get("description") and node_obj["description"]:
+                prev["description"] = node_obj["description"]
+            if isinstance(prev.get("attributes"), dict) and node_obj["attributes"]:
+                for ak, av in node_obj["attributes"].items():
+                    prev["attributes"].setdefault(ak, av)
             prev_ev = list(prev.get("evidence") or [])
             seen_ev = {(e.get("source_id"), e.get("paragraph_id"), e.get("short_quote")) for e in prev_ev}
             for e in ev_list:
@@ -362,18 +286,32 @@ def compile_kg_pack(
                     prev_ev.append(e)
                     seen_ev.add(key)
             prev["evidence"] = prev_ev
-            if len({e.get("source_id") for e in prev_ev}) >= 2 and prev.get("entity_type") not in INSTANCE_ONLY_TYPES:
+            if (
+                len({e.get("source_id") for e in prev_ev}) >= 2
+                and prev.get("entity_type") not in INSTANCE_ONLY_ENTITY_TYPES
+                and not has_specific_numeric_measurement(prev)
+                and raw_scope != "paper_specific_instance"
+                and prev.get("node_scope") != "paper_specific_instance"
+            ):
                 prev["node_scope"] = "cross_paper_shared_concept"
                 prev["mention_role"] = "shared_domain_concept"
         else:
             nodes_map[nid] = node_obj
             node_order.append(nid)
 
-    # 3. Compile pack edges
-    for idx, re_item in enumerate(pack.get("edges") or [], start=1):
+    # 3. Compile pack edges without colliding with existing base_kg edge IDs
+    next_edge_num = len(edges_map) + 1
+    for re_item in pack.get("edges") or []:
         if not isinstance(re_item, dict):
             continue
-        eid = str(re_item.get("id") or f"EDGE-{len(edges_map) + idx:03d}").strip()
+        raw_eid = str(re_item.get("id") or "").strip()
+        if raw_eid:
+            eid = raw_eid
+        else:
+            while f"EDGE-{next_edge_num:03d}" in edges_map:
+                next_edge_num += 1
+            eid = f"EDGE-{next_edge_num:03d}"
+            next_edge_num += 1
         src = str(re_item.get("source") or re_item.get("from") or "").strip()
         tgt = str(re_item.get("target") or re_item.get("to") or "").strip()
         rel = normalize_relation_type(re_item.get("relation_type") or re_item.get("rel"))
@@ -439,24 +377,36 @@ def compile_kg_pack(
         if bid in seen_bnd:
             continue
         seen_bnd.add(bid)
+        raw_kept = nm.get("kept_separate_node_ids") if "kept_separate_node_ids" in nm else nm.get("nodes")
+        if isinstance(raw_kept, list):
+            kept_list = list(raw_kept)
+        elif isinstance(raw_kept, str) and raw_kept.strip():
+            kept_list = [raw_kept.strip()]
+        else:
+            kept_list = []
         non_merged_boundaries.append(
             {
                 "boundary_id": bid,
                 "candidate_term": str(nm.get("candidate_term") or nm.get("term") or "Cross-paper distinct instances").strip(),
-                "kept_separate_node_ids": list(nm.get("kept_separate_node_ids") or nm.get("nodes") or []),
+                "kept_separate_node_ids": kept_list,
                 "non_merge_reason": str(nm.get("non_merge_reason") or nm.get("reason") or "different_sample_or_condition").strip(),
                 "comparison_dimension": str(nm.get("comparison_dimension") or nm.get("dimension") or "sample_condition_and_metric").strip(),
                 "boundary_explanation": str(nm.get("boundary_explanation") or nm.get("explanation") or "").strip(),
             }
         )
 
-    # 5. Undetermined, unreported, in-source conflicts
+    # 5. Undetermined, unreported, in-source conflicts (deduplicated across incremental runs)
+    seen_und = {str(u.get("id")) for u in undetermined_relations if isinstance(u, dict) and u.get("id")}
     for u_idx, ur in enumerate(pack.get("undetermined_relations") or [], start=1):
         if not isinstance(ur, dict):
             continue
+        uid = str(ur.get("id") or f"UND-{len(undetermined_relations) + u_idx:03d}").strip()
+        if uid in seen_und:
+            continue
+        seen_und.add(uid)
         undetermined_relations.append(
             {
-                "id": str(ur.get("id") or f"UND-{len(undetermined_relations) + u_idx:03d}").strip(),
+                "id": uid,
                 "subject_node_id": ur.get("subject_node_id") or ur.get("subject") or ur.get("node_a"),
                 "object_node_id": ur.get("object_node_id") or ur.get("object") or ur.get("node_b"),
                 "candidate_relation": str(ur.get("candidate_relation") or ur.get("rel") or "outperforms").strip(),
@@ -465,8 +415,16 @@ def compile_kg_pack(
             }
         )
 
-    unreported_items.extend(list(pack.get("unreported_items") or []))
-    in_source_conflicts.extend(list(pack.get("in_source_conflicts") or []))
+    def _dedup_extend(target_list: list[Any], additions: list[Any]) -> None:
+        seen_keys = {json.dumps(x, sort_keys=True, ensure_ascii=False) for x in target_list}
+        for item in additions:
+            key = json.dumps(item, sort_keys=True, ensure_ascii=False)
+            if key not in seen_keys:
+                target_list.append(item)
+                seen_keys.add(key)
+
+    _dedup_extend(unreported_items, list(pack.get("unreported_items") or []))
+    _dedup_extend(in_source_conflicts, list(pack.get("in_source_conflicts") or []))
 
     kg_draft: dict[str, Any] = {
         "case_id": corpus.get("case_id") or pack.get("case_id") or "local-kg-case",
@@ -507,14 +465,17 @@ def main() -> int:
     parser.add_argument("--out-draft", required=True, help="Output path for compiled kg_draft.json.")
     args = parser.parse_args()
 
-    corpus = json.loads(Path(args.corpus).read_text(encoding="utf-8-sig"))
-    pack = json.loads(Path(args.pack).read_text(encoding="utf-8-sig"))
-    base_kg = json.loads(Path(args.base_kg).read_text(encoding="utf-8-sig")) if args.base_kg and Path(args.base_kg).exists() else None
+    try:
+        corpus = load_strict_json(args.corpus)
+        pack = load_strict_json(args.pack)
+        base_kg = load_strict_json(args.base_kg) if args.base_kg else None
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(json.dumps({"status": "error", "message": f"{type(exc).__name__}: {exc}"}, ensure_ascii=False), file=sys.stderr)
+        return 2
 
     kg_draft, stats = compile_kg_pack(pack, corpus, base_kg=base_kg)
     out_path = Path(args.out_draft)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(kg_draft, ensure_ascii=False, indent=2), encoding="utf-8")
+    dump_strict_json(out_path, kg_draft)
 
     stats["out_draft"] = out_path.as_posix()
     print(json.dumps(stats, ensure_ascii=False, indent=2))
