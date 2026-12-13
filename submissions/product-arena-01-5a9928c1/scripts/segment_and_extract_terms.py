@@ -32,6 +32,20 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from contract_guard import (  # noqa: E402
+    UNIT_PATTERN_SSOT,
+    ContractGuardError,
+    assert_safe_io_paths,
+    dump_strict_json,
+    is_meta_or_artifact_file,
+    load_strict_json_any,
+    load_strict_json_object,
+)
+
 # ---------------------------------------------------------------------------
 # Scientific text cleaning & PUA Symbol recovery (for legacy scientific PDFs)
 # ---------------------------------------------------------------------------
@@ -311,25 +325,17 @@ def split_scientific_sentences(text: str, segment_id: str) -> list[dict[str, str
 # Invariant Token Extraction (Numbers+Units, Equations, Citations, Fig/Tab)
 # ---------------------------------------------------------------------------
 
-UNIT_PATTERN = (
-    r"(?:kV/mm|V/μm|V/um|V/m|N/cm\^?2|N/cm²|mN/cm²|N/m²|kPa|MPa|GPa|Pa|"
-    r"kV|mV|V|mA|μA|uA|A|mW|kW|GW|W|MHz|kHz|GHz|Hz|"
-    r"mm/s|cm/s|m/s²|m/s|rad/s|rpm|"
-    r"nm|μm|um|mm|cm|km|m|"
-    r"mg|kg|g|mN|kN|N|μF|nF|pF|F|MΩ|kΩ|Ω·cm|Ω|"
-    r"ms|μs|ns|min|hr|h|s|"
-    r"°C|K|°|deg|%|\bRH\b|wt%|vol%|dB|mol/L|mL|μL|L)"
-)
+UNIT_PATTERN = UNIT_PATTERN_SSOT
 
 NUM_UNIT_RE = re.compile(
     rf"(?<![A-Za-z0-9_])"
-    rf"(?:[+-]?\d+(?:\.\d+)?(?:\s*(?:±|\+/-|–|—|-|to)\s*[+-]?\d+(?:\.\d+)?)?"
-    rf"(?:\s*[×x*]\s*10\^?{{?[+-]?\d+}}?)?)"
-    rf"\s*{UNIT_PATTERN}(?:\s*RH)?(?![A-Za-z])"
+    rf"(?:[+\-−]?\d+(?:\.\d+)?(?:\s*(?:±|\+/-|–|—|-|to)\s*[+\-−]?\d+(?:\.\d+)?)?"
+    rf"(?:\s*[×x*]\s*10\^?{{?[+\-−]?\d+}}?|[eE][+\-−]?\d+)?)"
+    rf"\s*{UNIT_PATTERN}(?:\s*RH)?(?![A-Za-z/0-9²³^·])"
 )
 
 SCI_NOTATION_RE = re.compile(
-    r"(?<![A-Za-z0-9_])[+-]?\d+(?:\.\d+)?\s*[×x]\s*10(?:\^\{?[+-]?\d+\}?|[+-]?\d+)\b"
+    r"(?<![A-Za-z0-9_])[+\-−]?\d+(?:\.\d+)?(?:\s*[×x]\s*10(?:\^\{?[+\-−]?\d+\}?|[+\-−]?\d+)|[eE][+\-−]?\d+)\b"
 )
 
 INLINE_LATEX_RE = re.compile(r"(?:\$\$[\s\S]+?\$\$|\$[^$\n]+\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\])")
@@ -1553,38 +1559,51 @@ def parse_pdf_document(path: Path) -> tuple[list[RawUnit], list[dict[str, Any]],
     backend_used = "fitz" if has_fitz else "pypdf"
 
     if has_fitz:
-        import fitz  # type: ignore
+        try:
+            import fitz  # type: ignore
 
-        doc = fitz.open(str(path))
-        if doc.needs_pass and not doc.authenticate(""):
+            doc = fitz.open(str(path))
+            if doc.needs_pass and not doc.authenticate(""):
+                return (
+                    [],
+                    [
+                        {
+                            "issue": "encrypted_pdf",
+                            "severity": "high",
+                            "detail": f"PDF '{path.name}' is password-encrypted and cannot be unlocked with empty password.",
+                        }
+                    ],
+                    "fitz",
+                )
+            for pno in range(len(doc)):
+                page = doc[pno]
+                pw, ph = float(page.rect.width), float(page.rect.height)
+                spans, img_cnt = _extract_pdf_page_fitz(page)
+                lines, gx = _spans_to_lines(spans, pw)
+                if sum(len(l.text) for l in lines) < 40 and img_cnt > 0:
+                    boundaries.append(
+                        {
+                            "issue": "scanned_or_no_text_layer_page",
+                            "severity": "high",
+                            "locator": f"p.{pno + 1}",
+                            "detail": f"Page {pno + 1} has <40 text characters but {img_cnt} image object(s); text layer missing.",
+                        }
+                    )
+                pages_lines.append(lines)
+                pages_gutters.append(gx)
+                pages_dims.append((pw, ph))
+        except Exception as exc:
             return (
                 [],
                 [
                     {
-                        "issue": "encrypted_pdf",
+                        "issue": "pdf_read_failure",
                         "severity": "high",
-                        "detail": f"PDF '{path.name}' is password-encrypted and cannot be unlocked with empty password.",
+                        "detail": f"PyMuPDF (fitz) failed to read PDF '{path.name}': {exc}",
                     }
                 ],
                 "fitz",
             )
-        for pno in range(len(doc)):
-            page = doc[pno]
-            pw, ph = float(page.rect.width), float(page.rect.height)
-            spans, img_cnt = _extract_pdf_page_fitz(page)
-            lines, gx = _spans_to_lines(spans, pw)
-            if sum(len(l.text) for l in lines) < 40 and img_cnt > 0:
-                boundaries.append(
-                    {
-                        "issue": "scanned_or_no_text_layer_page",
-                        "severity": "high",
-                        "locator": f"p.{pno + 1}",
-                        "detail": f"Page {pno + 1} has <40 text characters but {img_cnt} image object(s); text layer missing.",
-                    }
-                )
-            pages_lines.append(lines)
-            pages_gutters.append(gx)
-            pages_dims.append((pw, ph))
     else:
         import pypdf  # type: ignore
 
@@ -1869,7 +1888,9 @@ def build_segments_payload(
 
     return {
         "schema_version": "1.0",
+        "generated_by": "scientific-paper-translator",
         "source_file": input_path.name,
+        "source_path": input_path.resolve(strict=False).as_posix(),
         "source_format": input_path.suffix.lower().lstrip("."),
         "parser_backend": backend,
         "scope_filter": {
@@ -1941,15 +1962,28 @@ def build_bilingual_skeleton(
 
 def dispatch_parse(input_path: Path) -> tuple[list[RawUnit], list[dict[str, Any]], str]:
     ext = input_path.suffix.lower()
-    if ext == ".pdf":
-        return parse_pdf_document(input_path)
-    if ext in {".xml", ".nxml"}:
-        return parse_jats_xml(input_path)
-    if ext == ".tex":
-        return parse_latex(input_path)
-    if ext == ".json":
-        return parse_json_input(input_path)
-    return parse_markdown_or_text(input_path)
+    try:
+        if ext == ".pdf":
+            return parse_pdf_document(input_path)
+        if ext in {".xml", ".nxml"}:
+            return parse_jats_xml(input_path)
+        if ext == ".tex":
+            return parse_latex(input_path)
+        if ext == ".json":
+            return parse_json_input(input_path)
+        return parse_markdown_or_text(input_path)
+    except Exception as exc:
+        return (
+            [],
+            [
+                {
+                    "issue": "source_parse_failure",
+                    "severity": "high",
+                    "detail": f"Failed to parse '{input_path.name}' ({ext or 'plain text'}): {exc}",
+                }
+            ],
+            f"{ext.lstrip('.') or 'text'}_error",
+        )
 
 
 def main() -> int:
@@ -1984,59 +2018,93 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    in_path = Path(args.input)
-    if not in_path.exists():
-        print(json.dumps({"error": f"Input file not found: {in_path.as_posix()}"}, ensure_ascii=False), file=sys.stderr)
+    try:
+        in_path = Path(args.input)
+        out_seg_path = Path(args.out_segments)
+        out_gloss_path = Path(args.out_glossary)
+        skel_path = Path(args.init_bilingual_skeleton) if args.init_bilingual_skeleton else None
+        ug_path = Path(args.user_glossary) if args.user_glossary else None
+
+        assert_safe_io_paths([in_path, ug_path], [out_seg_path, out_gloss_path, skel_path])
+
+        if not in_path.exists():
+            raise ContractGuardError(f"Input file not found: {in_path.as_posix()}")
+        if not in_path.is_file():
+            raise ContractGuardError(f"Input path is not a regular file: {in_path.as_posix()}")
+
+        meta_reason = is_meta_or_artifact_file(in_path)
+        if meta_reason:
+            raise ContractGuardError(meta_reason)
+
+        if in_path.suffix.lower() == ".json":
+            probe = load_strict_json_any(in_path, label="input JSON")
+            if isinstance(probe, dict):
+                segs_probe = probe.get("segments")
+                looks_like_generated_segments = (
+                    isinstance(segs_probe, list)
+                    and len(segs_probe) > 0
+                    and isinstance(segs_probe[0], dict)
+                    and "segment_id" in segs_probe[0]
+                    and "invariants" in segs_probe[0]
+                    and "target_text" in segs_probe[0]
+                )
+                if (
+                    probe.get("generated_by") == "scientific-paper-translator"
+                    or looks_like_generated_segments
+                    or ("overall_status" in probe and "pillar_1_completeness" in probe)
+                    or ("reading_result" in probe and "run_status" in probe)
+                    or ("reference_policy" in probe and isinstance(segs_probe, list))
+                ):
+                    raise ContractGuardError(
+                        f"Refusing to parse generated translation artifact as source paper: '{in_path.name}'."
+                    )
+
+        user_gloss = (
+            load_strict_json_object(ug_path, label="user_glossary.json")
+            if ug_path is not None
+            else None
+        )
+
+        raw_units, boundaries, backend = dispatch_parse(in_path)
+        segments_payload = build_segments_payload(
+            in_path,
+            raw_units,
+            boundaries,
+            backend,
+            section_filter=args.section_filter,
+            max_segments=args.max_segments,
+        )
+
+        glossary_payload = extract_glossary_candidates(
+            segments_payload["segments"],
+            user_glossary=user_gloss,
+            max_candidates=args.max_terms,
+        )
+
+        dump_strict_json(out_seg_path, segments_payload)
+        dump_strict_json(out_gloss_path, glossary_payload)
+
+        if skel_path is not None:
+            skel = build_bilingual_skeleton(segments_payload, glossary_payload)
+            dump_strict_json(skel_path, skel)
+
+        summary = {
+            "status": "ok" if segments_payload["total_segments"] > 0 else "empty_or_blocked",
+            "source_file": in_path.name,
+            "parser_backend": backend,
+            "total_segments": segments_payload["total_segments"],
+            "unit_type_counts": segments_payload["unit_type_counts"],
+            "invariant_totals": segments_payload["invariant_totals"],
+            "glossary_terms_extracted": glossary_payload["total_terms"],
+            "locked_terms": glossary_payload["locked_term_count"],
+            "abbreviations_detected": glossary_payload["abbreviation_count"],
+            "source_boundaries": len(boundaries),
+        }
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        return 0 if segments_payload["total_segments"] > 0 else 2
+    except ContractGuardError as exc:
+        print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 2
-
-    raw_units, boundaries, backend = dispatch_parse(in_path)
-    segments_payload = build_segments_payload(
-        in_path,
-        raw_units,
-        boundaries,
-        backend,
-        section_filter=args.section_filter,
-        max_segments=args.max_segments,
-    )
-
-    user_gloss = None
-    if args.user_glossary and Path(args.user_glossary).exists():
-        user_gloss = json.loads(Path(args.user_glossary).read_text(encoding="utf-8-sig"))
-
-    glossary_payload = extract_glossary_candidates(
-        segments_payload["segments"],
-        user_glossary=user_gloss,
-        max_candidates=args.max_terms,
-    )
-
-    out_seg_path = Path(args.out_segments)
-    out_seg_path.parent.mkdir(parents=True, exist_ok=True)
-    out_seg_path.write_text(json.dumps(segments_payload, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    out_gloss_path = Path(args.out_glossary)
-    out_gloss_path.parent.mkdir(parents=True, exist_ok=True)
-    out_gloss_path.write_text(json.dumps(glossary_payload, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    if args.init_bilingual_skeleton:
-        skel_path = Path(args.init_bilingual_skeleton)
-        skel_path.parent.mkdir(parents=True, exist_ok=True)
-        skel = build_bilingual_skeleton(segments_payload, glossary_payload)
-        skel_path.write_text(json.dumps(skel, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    summary = {
-        "status": "ok" if segments_payload["total_segments"] > 0 else "empty_or_blocked",
-        "source_file": in_path.name,
-        "parser_backend": backend,
-        "total_segments": segments_payload["total_segments"],
-        "unit_type_counts": segments_payload["unit_type_counts"],
-        "invariant_totals": segments_payload["invariant_totals"],
-        "glossary_terms_extracted": glossary_payload["total_terms"],
-        "locked_terms": glossary_payload["locked_term_count"],
-        "abbreviations_detected": glossary_payload["abbreviation_count"],
-        "source_boundaries": len(boundaries),
-    }
-    print(json.dumps(summary, ensure_ascii=False, indent=2))
-    return 0
 
 
 if __name__ == "__main__":

@@ -32,13 +32,16 @@
 |---|---|---|
 | **最小双语示例**（`examples/minimal_translation_example/bilingual_segments_pass.json`） | `segment_and_extract_terms.py` + `verify_translation.py --strict-exit` + `render_bilingual.py` + `build_result_json.py` | 全 `11` 段 1:1 对齐；`segment_coverage_rate=100.0%`、`term_consistency_rate=100.0%`、`invariant_conservation_rate=100.0%`、`locator_provenance_rate=100.0%`；`result.json` 状态 `completed` |
 | **反例漂移与失真拦截**（`bilingual_segments_trap.json`） | 故意将 `electroadhesion` 漂移为 `电粘附`、漏译 `3.2 kV`、删掉 `$F_n$` 并把 `may` 加强为 `必定证明`、删去 `does not` | `verify_translation.py` 精准捕获 `6` 条严重/高危错误与 `4` 条中度警告（`term_consistency_rate` 降至 `62.5%`、`invariant_conservation_rate` 降至 `80.0%`），阻断不合规译文放行 |
-| **真实论文 `Liu2013_EC_WallClimbing.pdf`（10 页双栏）** | 全文分段 + 摘要实测闭环 | 全文切分出 `162` 段（含 `23` 节标题、`16` 图表题注、`4` 独立公式、`13` 参考文献），冻结 `35` 处数值单位、`28` 处公式符号、`19` 处引用、`32` 处图表引用及 `45` 个候选术语；摘要片段双语核验四项指标均达 `100.0%`（`overall_status="pass"`） |
+| **真实论文开发期抽样 `Liu2013_EC_WallClimbing.pdf`（10 页双栏，未随包附带）** | 本地开发期 PDF 分段 + 摘要闭环抽样 | 全文切分出 `162` 段（含 `23` 节标题、`16` 图表题注、`4` 独立公式、`13` 参考文献），冻结 `35` 处数值单位、`28` 处公式符号、`19` 处引用、`32` 处图表引用及 `45` 个候选术语；摘要片段双语核验四项指标均达 `100.0%`（注：该数字仅代表开发期本地抽样，非全文译文评估） |
 
-### Bare Agent（无约束翻译） vs 本 Skill 定量对照（基于示例与反例集实测）
+### 合成反例陷阱集 vs 正例闭环规则召回对照（非同条件 Bare Agent 实测）
 
-| 评估指标 | Bare 翻译典型失效（反例对照 `bilingual_segments_trap.json`） | `scientific-paper-translator`（本 Skill 正例闭环） |
+> 说明：下表基于包内可复现的 `bilingual_segments_trap.json`（人工注入术语漂移、数值删改与情态失真的反例）与 `bilingual_segments_pass.json` 实跑结果，用于证明四维审计规则的确定性拦截能力，不替代 Harbor 平台同条件 Bare Agent 白板评测。
+
+| 评估指标 | 合成反例陷阱集（`bilingual_segments_trap.json`） | `scientific-paper-translator` 正例闭环（`bilingual_segments_pass.json`） |
 |---|---|---|
-| 段落 1:1 覆盖率（`segment_coverage_rate`） | 易漏译/透传英文（反例被检出漏段/错序告警） | **100.0%**（`11/11` 示例段；`Liu2013` 切分 `162` 段精确对齐） |
+| 段落 1:1 覆盖率（`segment_coverage_rate`） | `100.0%`（保留全部 11 段，但存在多类语义与锚点破坏） | **100.0%**（`11/11` 段完整对齐 + 完整原文与定位一致性核验） |
 | 术语跨区一致性（`term_consistency_rate`） | **62.5%**（`electroadhesion` 漂移为 `电粘附` 等） | **100.0%**（跨标题/摘要/正文/图注/结论锁定译名） |
-| 不变锚点守恒率（`invariant_conservation_rate`） | **80.0%**（漏译 `3.2 kV`、丢失 `$F_n$` 公式符号） | **100.0%**（示例 `100.0%`；`Liu2013` 摘要 `100.0%`） |
-| 否定/情态失真拦截与定位溯源（`locator_provenance_rate`） | 放行 `may→必定证明`、删除 `does not`，无段级定位 | 截获 **6** 条高危错误 + **4** 条中度警告；正例溯源率 **100.0%** |
+| 不变锚点守恒率（`invariant_conservation_rate`） | **80.0%**（漏译 `3.2 kV`、丢失 `$F_n$` 公式符号） | **100.0%**（含数值-单位邻接配对绑定与公式/图表/引用守恒） |
+| 否定与情态逻辑失真拦截 | 捕获 `may→必定证明`、删除 `does not` 等 **6** 条高危 + **4** 条中度警告（`--strict-exit` 返回 `1` 阻断） | **0** 高危/中度问题（`--strict-exit` 返回 `0`） |
+| 原文定位精确核验率（`locator_provenance_rate`） | `100.0%`（反例保留了原始定位字段，仅破坏译文内容） | **100.0%**（每段 `locator` 与源分段精确一致且全文原文守恒） |

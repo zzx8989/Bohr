@@ -24,55 +24,23 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
 
-UNIT_EQUIV_MAP: dict[str, tuple[str, ...]] = {
-    "kv": ("kv", "千伏"),
-    "mv": ("mv", "毫伏"),
-    "v": ("v", "伏"),
-    "ma": ("ma", "毫安"),
-    "μa": ("μa", "ua", "微安"),
-    "ua": ("ua", "μa", "微安"),
-    "a": ("a", "安"),
-    "mw": ("mw", "毫瓦"),
-    "kw": ("kw", "千瓦"),
-    "w": ("w", "瓦"),
-    "mhz": ("mhz", "兆赫"),
-    "khz": ("khz", "千赫"),
-    "ghz": ("ghz", "吉赫"),
-    "hz": ("hz", "赫兹", "赫"),
-    "nm": ("nm", "纳米"),
-    "μm": ("μm", "um", "微米"),
-    "um": ("um", "μm", "微米"),
-    "mm": ("mm", "毫米"),
-    "cm": ("cm", "厘米"),
-    "km": ("km", "千米", "公里"),
-    "m": ("m", "米"),
-    "mg": ("mg", "毫克"),
-    "kg": ("kg", "千克", "公斤"),
-    "g": ("g", "克"),
-    "mn": ("mn", "毫牛"),
-    "kn": ("kn", "千牛"),
-    "n": ("n", "牛"),
-    "kpa": ("kpa", "千帕"),
-    "mpa": ("mpa", "兆帕"),
-    "gpa": ("gpa", "吉帕"),
-    "pa": ("pa", "帕"),
-    "°c": ("°c", "℃", "摄氏度"),
-    "deg": ("deg", "°", "度"),
-    "°": ("°", "度"),
-    "%": ("%", "％", "百分之"),
-    "rh": ("rh", "相对湿度"),
-    "ms": ("ms", "毫秒"),
-    "μs": ("μs", "us", "微秒"),
-    "ns": ("ns", "纳秒"),
-    "min": ("min", "分钟", "分"),
-    "hr": ("hr", "h", "小时"),
-    "h": ("h", "小时"),
-    "s": ("s", "秒"),
-    "db": ("db", "分贝"),
-    "ω": ("ω", "欧姆", "欧"),
-}
+from contract_guard import (  # noqa: E402
+    UNIT_EXTRACT_RE,
+    ContractGuardError,
+    assert_safe_io_paths,
+    canonical_json_sha256,
+    dump_strict_json,
+    dump_text_atomic,
+    extract_strict_zh_locked,
+    load_strict_json_object,
+    unit_match_pattern,
+)
+
+CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 
 def _role_bucket(unit_type: str, section_title: str) -> str:
@@ -122,30 +90,139 @@ def _compile_term_regex(en_term: str) -> re.Pattern[str]:
 # ---------------------------------------------------------------------------
 
 def check_number_unit_token(token: str, target_text: str) -> tuple[bool, str]:
-    """Verify exact numeric literals, ±/% signs, and unit semantics are conserved."""
-    # Extract all numeric literals (preserve decimals like 3.0 vs 30)
-    nums = re.findall(r"\d+(?:\.\d+)?", token)
-    for num in nums:
-        # Strict digit boundary: 3.0 must appear as 3.0 (not 30 or 13.0 or 3.05)
-        num_pat = re.compile(rf"(?<![0-9.]){re.escape(num)}(?![0-9])")
-        if not num_pat.search(target_text):
-            return False, f"Missing or altered numeric value '{num}' from '{token}'"
-
+    """Verify exact numeric literals, sign conservation, scientific exponents, and case-sensitive/compound unit binding."""
     if ("±" in token or "+/-" in token) and not any(k in target_text for k in ("±", "+/-", "正负")):
         return False, f"Missing tolerance symbol '±' from '{token}'"
 
     if "%" in token and not any(k in target_text for k in ("%", "％", "百分之")):
         return False, f"Missing percentage marker '%' from '{token}'"
 
-    # Check primary unit token if alphabetic/symbol unit exists
-    tgt_low = target_text.lower()
-    # Extract trailing unit letters/symbols after numbers
-    unit_tokens = re.findall(r"(?:°C|μm|um|mm|cm|nm|km|kV|mV|MHz|kHz|GHz|Hz|kPa|MPa|GPa|Pa|mN|kN|mW|kW|ms|μs|ns|min|RH|dB|[VAWNgs%°Ω])", token)
+    # Extract case-sensitive simple or compound units (e.g. mV != MV, V/m, kV/mm, m/s)
+    unit_search_str = re.sub(r"(?<=\d)[eE][+-−]?\d+", " ", token)
+    unit_tokens = UNIT_EXTRACT_RE.findall(unit_search_str)
     for ut in unit_tokens:
-        ut_key = ut.lower()
-        accepted = UNIT_EQUIV_MAP.get(ut_key, (ut_key,))
-        if not any(acc in tgt_low for acc in accepted):
-            return False, f"Missing unit '{ut}' (or Chinese equivalent) from '{token}'"
+        u_pat = unit_match_pattern(ut)
+        if not u_pat.search(target_text):
+            return False, f"Missing or case-altered unit '{ut}' from '{token}'"
+
+    # 1. Scientific notation exact coefficient + signed exponent + unit binding
+    # Checked BEFORE generic numeric literal scan so equivalent 3 × 10^{-3} kV <-> 3e-3 kV is accepted cleanly.
+    m_sci = re.search(
+        r"([-−+]?)(\d+(?:\.\d+)?)\s*(?:[×xX*]\s*10\^?\s*\{?\s*([-−+]?)(\d+)\s*\}?|[eE]([-−+]?)(\d+))",
+        token,
+    )
+    if m_sci:
+        coeff_sign = "-" if m_sci.group(1) in {"-", "−"} else ""
+        coeff_num = m_sci.group(2)
+        exp_sign_raw = m_sci.group(3) if m_sci.group(4) is not None else (m_sci.group(5) or "")
+        exp_digits = m_sci.group(4) if m_sci.group(4) is not None else m_sci.group(6)
+        exp_is_neg = exp_sign_raw in {"-", "−"}
+
+        coeff_prefix = r"(?:[-−]|负\s*)\s*" if coeff_sign == "-" else r"(?<![0-9.\-−负])"
+        exp_sign_pat = r"[-−]" if exp_is_neg else r"(?:\+|(?![-−]))"
+        sci_core = (
+            rf"{coeff_prefix}{re.escape(coeff_num)}(?![0-9])"
+            rf"\s*(?:[×xX*]\s*10\^?\s*\{{?\s*{exp_sign_pat}{re.escape(exp_digits)}(?![0-9])\s*\}}?|"
+            rf"[eE]{exp_sign_pat}{re.escape(exp_digits)}(?![0-9]))"
+        )
+        if unit_tokens:
+            u_pat_src = unit_match_pattern(unit_tokens[0]).pattern
+            sci_full = re.compile(rf"{sci_core}\s*(?:{u_pat_src})")
+        else:
+            sci_full = re.compile(sci_core)
+        if not sci_full.search(target_text):
+            return (
+                False,
+                f"Scientific-notation value '{token}' (coeff={coeff_sign}{coeff_num}, exp={'-' if exp_is_neg else '+'}{exp_digits}) not conserved with its unit",
+            )
+        return True, ""
+
+    # 2. Extract all numeric literals (preserve decimals like 3.0 vs 30) for non-scientific tokens
+    nums = re.findall(r"\d+(?:\.\d+)?", token)
+    for num in nums:
+        num_pat = re.compile(rf"(?<![0-9.]){re.escape(num)}(?![0-9])")
+        if not num_pat.search(target_text):
+            return False, f"Missing or altered numeric value '{num}' from '{token}'"
+
+    m_lead_neg = re.match(r"^\s*[-−]\s*(\d+(?:\.\d+)?)", token)
+    is_lead_neg = bool(m_lead_neg)
+
+    # 3. Standard / range / tolerance numeric-unit binding + bidirectional sign check
+    if nums and unit_tokens:
+        primary_ut = unit_tokens[0]
+        u_pat_src = unit_match_pattern(primary_ut).pattern
+        primary_num = nums[-1]
+
+        # Check range first (e.g. "3–5 kV" or "3 to 5 kV")
+        is_range = len(nums) == 2 and bool(
+            re.search(rf"{re.escape(nums[0])}\s*(?:[-–—~～]|to)\s*{re.escape(nums[1])}", token, re.IGNORECASE)
+        )
+        if is_range:
+            range_pat = re.compile(
+                rf"(?<![0-9.]){re.escape(nums[0])}(?![0-9])\s*(?:[-–—~～至到]|to)\s*{re.escape(nums[1])}(?![0-9])\s*(?:{u_pat_src})",
+                re.IGNORECASE,
+            )
+            if not range_pat.search(target_text):
+                return (
+                    False,
+                    f"Range '{nums[0]}–{nums[1]} {primary_ut}' from '{token}' is split or rebound to another unit",
+                )
+            return True, ""
+
+        if is_lead_neg:
+            # Negative value must keep sign bound directly to this number + unit
+            neg_bound_pat = re.compile(
+                rf"(?:[-−]|负\s*)\s*{re.escape(primary_num)}(?![0-9])"
+                rf"(?:\s*(?:±|\+/-)\s*\d+(?:\.\d+)?)?"
+                rf"\s*(?:{u_pat_src})"
+            )
+            if not neg_bound_pat.search(target_text):
+                return (
+                    False,
+                    f"Negative value '{token}' lost its negative sign or unit binding in target",
+                )
+            return True, ""
+
+        # Positive value bound to unit
+        after_pat = re.compile(
+            rf"(?<![0-9.]){re.escape(primary_num)}(?![0-9])"
+            rf"(?:\s*(?:±|\+/-|[-–~～至到])\s*\d+(?:\.\d+)?)?"
+            rf"\s*(?:{u_pat_src})"
+        )
+        prefix_pat = (
+            re.compile(rf"百分之\s*{re.escape(primary_num)}(?![0-9])")
+            if primary_ut in {"%", "％"}
+            else None
+        )
+        bound = bool(after_pat.search(target_text)) or (prefix_pat is not None and bool(prefix_pat.search(target_text)))
+        if not bound:
+            return (
+                False,
+                f"Numeric value '{primary_num}' is not bound to its unit '{primary_ut}' from '{token}' (possible value-unit swap)",
+            )
+
+        # Guard against spurious negation of a positive value (e.g. "3.2 kV" -> "-3.2 kV"),
+        # while allowing range hyphens preceded by a digit like "1-3.2 kV".
+        pos_only_pat = re.compile(
+            rf"(?<![0-9.\-−负]){re.escape(primary_num)}(?![0-9])"
+            rf"(?:\s*(?:±|\+/-)\s*\d+(?:\.\d+)?)?"
+            rf"\s*(?:{u_pat_src})"
+        )
+        spurious_neg_pat = re.compile(
+            rf"(?<![0-9])(?:[-−]|负\s*)\s*{re.escape(primary_num)}(?![0-9])\s*(?:{u_pat_src})"
+        )
+        if spurious_neg_pat.search(target_text) and not pos_only_pat.search(target_text) and not (
+            prefix_pat is not None and prefix_pat.search(target_text)
+        ):
+            return (
+                False,
+                f"Positive value '{token}' was spuriously negated in target",
+            )
+    elif is_lead_neg and m_lead_neg:
+        neg_num = m_lead_neg.group(1)
+        if not re.search(rf"(?:[-−]|负\s*)\s*{re.escape(neg_num)}(?![0-9])", target_text):
+            return False, f"Lost negative sign for '-{neg_num}' from '{token}'"
+
     return True, ""
 
 
@@ -458,20 +535,37 @@ def run_verification(
     glossary_data: dict[str, Any],
     bilingual_data: dict[str, Any],
 ) -> dict[str, Any]:
-    src_segments = segments_data.get("segments", [])
-    bi_segments = bilingual_data.get("segments", [])
+    src_segments = segments_data.get("segments")
+    bi_segments = bilingual_data.get("segments")
+    if not isinstance(src_segments, list):
+        raise ContractGuardError("segments.json 'segments' must be a JSON array.")
+    if not isinstance(bi_segments, list):
+        raise ContractGuardError("bilingual_segments.json 'segments' must be a JSON array.")
     ref_policy = bilingual_data.get("reference_policy", "keep_original")
 
-    src_map: dict[str, dict[str, Any]] = {s["segment_id"]: s for s in src_segments}
-    src_order = [s["segment_id"] for s in src_segments]
+    src_map: dict[str, dict[str, Any]] = {}
+    src_order: list[str] = []
+    for idx, s in enumerate(src_segments):
+        if not isinstance(s, dict) or not isinstance(s.get("segment_id"), str) or not s["segment_id"].strip():
+            raise ContractGuardError(f"segments.json item #{idx} must be an object with non-empty string 'segment_id'.")
+        sid = s["segment_id"].strip()
+        if sid in src_map:
+            raise ContractGuardError(f"segments.json contains duplicate segment_id '{sid}'.")
+        src_map[sid] = s
+        src_order.append(sid)
 
     # ---- Pillar 1: 段落全 (Completeness & Alignment) ----
     bi_seen_counts: Counter[str] = Counter()
     bi_map: dict[str, dict[str, Any]] = {}
     bi_order: list[str] = []
-    for item in bi_segments:
-        sid = str(item.get("segment_id", ""))
+    invalid_segment_items: list[dict[str, Any]] = []
+    for idx, item in enumerate(bi_segments):
+        if not isinstance(item, dict):
+            invalid_segment_items.append({"index": idx, "detail": f"Segment item must be object, got {type(item).__name__}"})
+            continue
+        sid = str(item.get("segment_id") or "").strip()
         if not sid:
+            invalid_segment_items.append({"index": idx, "detail": "Segment item missing non-empty 'segment_id'"})
             continue
         bi_seen_counts[sid] += 1
         bi_order.append(sid)
@@ -494,30 +588,55 @@ def run_verification(
     untranslated_passthrough: list[str] = []
     source_text_drifts: list[dict[str, str]] = []
     locator_missing: list[str] = []
+    locator_mismatches: list[dict[str, str]] = []
+    reference_tamper_violations: list[dict[str, str]] = []
+
+    def _norm_ws(txt: str) -> str:
+        return re.sub(r"\s+", " ", txt.replace("\r\n", "\n").replace("\r", "\n")).strip()
 
     for sid in common_src_order:
         s_rec = src_map[sid]
         b_rec = bi_map[sid]
         utype = s_rec.get("unit_type", "paragraph")
-        s_txt = s_rec.get("source_text", "").strip()
+        s_txt = str(s_rec.get("source_text") or "").strip()
         t_txt = str(b_rec.get("target_text") or "").strip()
         b_src_txt = str(b_rec.get("source_text") or "").strip()
 
-        if b_src_txt and b_src_txt[:60] != s_txt[:60]:
+        if _norm_ws(b_src_txt) != _norm_ws(s_txt):
             source_text_drifts.append(
                 {
                     "segment_id": sid,
-                    "expected_prefix": s_txt[:60],
-                    "found_prefix": b_src_txt[:60],
+                    "expected_prefix": s_txt[:80],
+                    "found_prefix": b_src_txt[:80] if b_src_txt else "<EMPTY>",
                 }
             )
 
-        if not str(b_rec.get("locator") or "").strip():
+        expected_loc = str(s_rec.get("locator") or "").strip()
+        actual_loc = str(b_rec.get("locator") or "").strip()
+        if not actual_loc:
             locator_missing.append(sid)
+        elif expected_loc and actual_loc != expected_loc:
+            locator_mismatches.append(
+                {
+                    "segment_id": sid,
+                    "expected_locator": expected_loc,
+                    "found_locator": actual_loc,
+                }
+            )
 
         if not t_txt:
             empty_translations.append(sid)
             continue
+
+        if utype == "reference" and (ref_policy == "keep_original" or bool(b_rec.get("keep_original", True))):
+            if _norm_ws(t_txt) != _norm_ws(s_txt):
+                reference_tamper_violations.append(
+                    {
+                        "segment_id": sid,
+                        "locator": expected_loc or actual_loc,
+                        "detail": "Reference segment with keep_original policy does not match source_text exactly.",
+                    }
+                )
 
         if utype in {"title", "abstract", "paragraph", "caption"}:
             if not CJK_RE.search(t_txt) and len(s_txt) >= 12:
@@ -532,10 +651,15 @@ def run_verification(
 
     # ---- Pillar 2: 术语稳 (Terminology Consistency & Abbreviation First-Use) ----
     raw_terms = glossary_data.get("terms") or glossary_data.get("locked_terms") or []
-    locked_terms = [
-        t for t in raw_terms
-        if isinstance(t, dict) and t.get("en") and (t.get("locked") or t.get("zh_locked"))
-    ]
+    if not isinstance(raw_terms, list):
+        raise ContractGuardError("glossary.json 'terms' must be a JSON array.")
+    locked_terms: list[dict[str, Any]] = []
+    for idx, t in enumerate(raw_terms, 1):
+        if not isinstance(t, dict) or not isinstance(t.get("en"), str) or not t["en"].strip():
+            raise ContractGuardError(f"glossary.json term #{idx} must be an object with non-empty string 'en'.")
+        if t.get("locked") or t.get("zh_locked") or t.get("zh"):
+            extract_strict_zh_locked(t, f"glossary.json term #{idx}")
+            locked_terms.append(t)
 
     term_violations: list[dict[str, Any]] = []
     abbr_violations: list[dict[str, Any]] = []
@@ -862,13 +986,79 @@ def run_verification(
             }
         )
 
+    for ex_sid in extra_segments:
+        uncertain_ledger.append(
+            {
+                "source": "verifier",
+                "segment_id": ex_sid,
+                "locator": "",
+                "severity": "high",
+                "issue_type": "extra_segment",
+                "detail": f"Unknown extra segment '{ex_sid}' not present in source segments.json.",
+                "recommended_action": f"Remove unaligned extra segment '{ex_sid}' to preserve strict 1:1 alignment.",
+            }
+        )
+    for miss_loc_sid in locator_missing:
+        uncertain_ledger.append(
+            {
+                "source": "verifier",
+                "segment_id": miss_loc_sid,
+                "locator": "",
+                "severity": "high",
+                "issue_type": "locator_missing",
+                "detail": f"Segment '{miss_loc_sid}' is missing required source locator provenance.",
+                "recommended_action": "Copy exact locator from segments.json.",
+            }
+        )
+    for lm in locator_mismatches:
+        uncertain_ledger.append(
+            {
+                "source": "verifier",
+                "segment_id": lm["segment_id"],
+                "locator": lm["found_locator"],
+                "severity": "high",
+                "issue_type": "locator_mismatch",
+                "detail": f"Locator '{lm['found_locator']}' does not match source locator '{lm['expected_locator']}'.",
+                "recommended_action": f"Restore exact source locator '{lm['expected_locator']}'.",
+            }
+        )
+    for rtv in reference_tamper_violations:
+        uncertain_ledger.append(
+            {
+                "source": "verifier",
+                "segment_id": rtv["segment_id"],
+                "locator": rtv["locator"],
+                "severity": "high",
+                "issue_type": "reference_tamper",
+                "detail": rtv["detail"],
+                "recommended_action": "Keep reference target_text identical to source_text under keep_original policy.",
+            }
+        )
+    for inv_item in invalid_segment_items:
+        uncertain_ledger.append(
+            {
+                "source": "verifier",
+                "segment_id": f"INDEX-{inv_item['index']}",
+                "locator": "",
+                "severity": "critical",
+                "issue_type": "invalid_segment_item",
+                "detail": inv_item["detail"],
+                "recommended_action": "Ensure every bilingual segment item is an object with valid segment_id.",
+            }
+        )
+
     # Overall gate judgment
     critical_or_high_errors = (
         len(missing_segments)
         + len(empty_translations)
         + len(duplicate_segments)
+        + len(extra_segments)
+        + len(invalid_segment_items)
         + len(order_mismatches)
         + len(source_text_drifts)
+        + len(locator_missing)
+        + len(locator_mismatches)
+        + len(reference_tamper_violations)
         + len(untranslated_passthrough)
         + len(term_violations)
         + len(invariant_violations)
@@ -876,7 +1066,6 @@ def run_verification(
     )
     medium_warnings = (
         len(abbr_violations)
-        + len(locator_missing)
         + sum(1 for r in relation_violations if r["severity"] == "medium")
     )
 
@@ -889,9 +1078,15 @@ def run_verification(
     else:
         overall_status = "needs_revision"
 
+    verified_locator_count = max(0, len(common_src_order) - len(locator_missing) - len(locator_mismatches))
     return {
-        "audit_version": "1.0",
+        "audit_version": "1.2",
         "source_file": segments_data.get("source_file"),
+        "input_digests": {
+            "segments_sha256": canonical_json_sha256(segments_data),
+            "glossary_sha256": canonical_json_sha256(glossary_data),
+            "bilingual_sha256": canonical_json_sha256(bilingual_data),
+        },
         "overall_status": overall_status,
         "critical_or_high_issue_count": critical_or_high_errors,
         "medium_warning_count": medium_warnings,
@@ -899,9 +1094,12 @@ def run_verification(
             "segment_coverage_rate": coverage_rate,
             "term_consistency_rate": term_consistency_rate,
             "invariant_conservation_rate": invariant_conservation_rate,
-            "locator_provenance_rate": round(
+            "locator_presence_rate": round(
                 (len(common_src_order) - len(locator_missing)) / len(common_src_order), 4
             )
+            if common_src_order
+            else 0.0,
+            "locator_provenance_rate": round(verified_locator_count / len(common_src_order), 4)
             if common_src_order
             else 0.0,
         },
@@ -912,9 +1110,11 @@ def run_verification(
             "missing_segments": missing_segments,
             "empty_translations": empty_translations,
             "duplicate_segments": duplicate_segments,
+            "invalid_segment_items": invalid_segment_items,
             "extra_segments": extra_segments,
             "order_mismatches": order_mismatches,
             "source_text_drifts": source_text_drifts,
+            "reference_tamper_violations": reference_tamper_violations,
             "untranslated_passthrough": untranslated_passthrough,
         },
         "pillar_2_terminology": {
@@ -922,6 +1122,7 @@ def run_verification(
             "total_term_occurrences_checked": total_term_checks,
             "consistent_occurrences": passed_term_checks,
             "term_consistency_rate": term_consistency_rate,
+            "applicability": "N/A" if total_term_checks == 0 else "evaluated",
             "section_breakdown": dict(section_term_stats),
             "term_violations": term_violations,
             "abbreviation_first_use_violations": abbr_violations,
@@ -930,11 +1131,13 @@ def run_verification(
             "invariants_checked_by_type": dict(inv_checked),
             "invariants_passed_by_type": dict(inv_passed),
             "invariant_conservation_rate": invariant_conservation_rate,
+            "applicability": "N/A" if sum(inv_checked.values()) == 0 else "evaluated",
             "invariant_violations": invariant_violations,
             "logical_and_modality_violations": relation_violations,
         },
         "pillar_4_verifiability": {
             "segments_missing_locator": locator_missing,
+            "locator_mismatches": locator_mismatches,
             "segments_with_translation_notes": segments_with_notes,
             "uncertain_terms_and_sentences_count": len(uncertain_ledger),
             "uncertain_terms_and_sentences": uncertain_ledger,
@@ -1016,38 +1219,47 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    segments_data = json.loads(Path(args.segments).read_text(encoding="utf-8-sig"))
-    glossary_data = json.loads(Path(args.glossary).read_text(encoding="utf-8-sig"))
-    bilingual_data = json.loads(Path(args.bilingual).read_text(encoding="utf-8-sig"))
+    try:
+        p_seg = Path(args.segments)
+        p_gl = Path(args.glossary)
+        p_bi = Path(args.bilingual)
+        out_json = Path(args.out_json)
+        out_md = Path(args.out_md)
+        assert_safe_io_paths([p_seg, p_gl, p_bi], [out_json, out_md])
 
-    audit = run_verification(segments_data, glossary_data, bilingual_data)
+        segments_data = load_strict_json_object(p_seg, label="segments.json")
+        glossary_data = load_strict_json_object(p_gl, label="glossary.json")
+        bilingual_data = load_strict_json_object(p_bi, label="bilingual_segments.json")
 
-    out_json = Path(args.out_json)
-    out_json.parent.mkdir(parents=True, exist_ok=True)
-    out_json.write_text(json.dumps(audit, ensure_ascii=False, indent=2), encoding="utf-8")
+        audit = run_verification(segments_data, glossary_data, bilingual_data)
 
-    out_md = Path(args.out_md)
-    out_md.parent.mkdir(parents=True, exist_ok=True)
-    out_md.write_text(render_audit_markdown(audit), encoding="utf-8")
+        dump_strict_json(out_json, audit)
+        dump_text_atomic(out_md, render_audit_markdown(audit))
 
-    print(
-        json.dumps(
-            {
-                "overall_status": audit["overall_status"],
-                "critical_or_high_issue_count": audit["critical_or_high_issue_count"],
-                "medium_warning_count": audit["medium_warning_count"],
-                "metrics": audit["metrics"],
-                "out_json": out_json.as_posix(),
-                "out_md": out_md.as_posix(),
-            },
-            ensure_ascii=False,
-            indent=2,
+        print(
+            json.dumps(
+                {
+                    "overall_status": audit["overall_status"],
+                    "critical_or_high_issue_count": audit["critical_or_high_issue_count"],
+                    "medium_warning_count": audit["medium_warning_count"],
+                    "metrics": audit["metrics"],
+                    "out_json": out_json.as_posix(),
+                    "out_md": out_md.as_posix(),
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
         )
-    )
 
-    if args.strict_exit and audit["critical_or_high_issue_count"] > 0:
-        return 1
-    return 0
+        if args.strict_exit and (
+            audit["critical_or_high_issue_count"] > 0
+            or audit["overall_status"] in {"failed", "needs_revision"}
+        ):
+            return 1
+        return 0
+    except ContractGuardError as exc:
+        print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

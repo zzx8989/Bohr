@@ -11,7 +11,7 @@ description: >-
 
 # 科研文献精准翻译与术语核验 Skill（`scientific-paper-translator`）
 
-本 Skill 用于将真实科研文献（单双栏 PDF、JATS XML、LaTeX、JSON 或 Markdown）翻译为**术语稳、段落全、关系准、可核验**的双语对照译文与可编辑中文稿件；通过确定性抽取不可篡改锚点、锁定领域术语表并对译文执行四维审计，彻底消除基础大模型直译常见的术语前后漂移、漏段错位、数字单位改错、以及或然/否定限定被绝对化改写的问题。
+本 Skill 用于将真实科研文献（单双栏 PDF、JATS XML、LaTeX、JSON 或 Markdown）翻译为**术语稳、段落全、关系准、可核验**的双语对照译文与可编辑中文稿件；通过确定性抽取不可篡改锚点、锁定领域术语表并对译文执行四维审计，有效拦截基础大模型直译常见的术语前后漂移、漏段错位、数字单位改错、以及或然/否定限定被绝对化改写的问题。
 
 ## 1. 适用范围与触发条件
 
@@ -41,22 +41,32 @@ description: >-
 ## 4. 标准执行流程（4-Step Fast Closed-Loop Workflow）
 
 > **预算保护铁律（Harbor 64 请求 / 900 秒限制）**：
-> 1. **禁止先读所有 `.py` 脚本源码与示例再开工**：所有输入输出契约均已完整列于下方，收到输入后直接执行步骤 1。
-> 2. **早存盘策略**：长文（`> 30` 段）先翻译标题、摘要、章节标题与核心正文，每完成一批即运行步骤 3–4 生成 `/app/output/bilingual_translation.md`、`/app/output/translated_manuscript.md` 与 `/app/output/result.json`，严禁拖到最后一步才写 `/app/output/`。
+> 1. **禁止通读 `.py` 脚本源码与示例**：所有输入输出契约均已完整列于下方，收到输入后直接执行步骤 1。
+> 2. **增量早存盘 vs 全篇终审**：长文（`> 30` 段）每次最多翻译 `20` 段；续译批次同时附加 `--user-glossary /app/output/glossary.json --merge-existing /app/output/bilingual_segments.json`（保留前批锁定术语与已译段落，并强校验源文档与段原文一致性）；增量阶段运行**不带 `--strict-exit`** 的步骤 3 与步骤 4（诚实落盘 `partial`），待全篇译完后再执行带 `--strict-exit` 的终审。
+> 3. **有限重试与诚实停机**：全篇终审最多修补 **3 轮**；步骤 4 契约校验失败最多修补 **2 轮**；若步骤 1 返回 `empty_or_blocked`（`exit 2`，如扫描版无文字层/缺 PDF 解析库），直接运行下方“早停失败命令”落盘 `failed` 级 `/app/output/result.json` 并停机，严禁空转。
+> 4. **严禁传入题面/元文件**：`--input` 仅限真实源论文，切勿传入 `task.md`、`case.json`、`SKILL.md` 或已有产物 JSON（脚本会以 `exit 2` 拦截）。
 
 ### 步骤 1：分段切分、锚点冻结与术语候选抽取
 读取 `/input/case.json`、`task.md` 后直接运行（含中文/空格路径请加引号）：
 ```bash
 python -B "<SKILL_DIR>/scripts/segment_and_extract_terms.py" \
   --input /input/<target_paper> \
-  --out-segments /app/work/segments.json \
+  --out-segments /app/output/segments.json \
   --out-glossary /app/work/glossary_candidates.json \
-  --init-bilingual-skeleton /app/work/bilingual_segments.json
+  --init-bilingual-skeleton /app/work/bilingual_skeleton.json
 ```
-若题面提供用户术语表，增加 `--user-glossary /input/<glossary>.json`。若题目仅要求翻译特定章节，可加 `--section-filter`（仍保留全篇溯源定位）。
+若题面提供用户术语表，增加 `--user-glossary /input/<glossary>.json`。若步骤 1 返回 `exit 2`（如 `empty_or_blocked`、损坏 PDF 或无法解析格式），**立即执行早停失败命令并结束任务**（`--segments` 在存在时传入，不存在时亦可省略）：
+```bash
+python -B "<SKILL_DIR>/scripts/build_result_json.py" \
+  --case-json /input/case.json \
+  --segments /app/output/segments.json \
+  --failed-early \
+  --failure-reason "Source paper yielded 0 extractable segments or failed to parse." \
+  --out /app/output/result.json
+```
 
 ### 步骤 2：编写精简 `translation_pack.json` 并一键生成锁定术语表与双语骨架
-查看 `/app/work/segments.json` 与 `/app/work/glossary_candidates.json`，仅编写**一份精简 JSON** `/app/work/translation_pack.json`（无需手写 `build_glossary.py` 或重复填写锚点元数据，字段规范如下）：
+查看 `/app/output/segments.json` 与 `/app/work/glossary_candidates.json`，仅编写**一份精简 JSON** `/app/work/translation_pack.json`（无需手写 `build_glossary.py` 或重复填写锚点元数据，字段规范如下）：
 ```json
 {
   "terms": [
@@ -68,52 +78,55 @@ python -B "<SKILL_DIR>/scripts/segment_and_extract_terms.py" \
   }
 }
 ```
-随后运行打包脚本自动计算词频/段落归属、锁定术语、并无损合并 `invariants` 与 `locator`：
+随后运行打包脚本自动计算词频/段落归属、锁定术语、并无损合并 `invariants` 与 `locator`（分批续译时同时附加 `--user-glossary /app/output/glossary.json --merge-existing /app/output/bilingual_segments.json` 以保留前批锁定术语与已译段落）：
 ```bash
 python -B "<SKILL_DIR>/scripts/apply_translation_pack.py" \
-  --segments /app/work/segments.json \
+  --segments /app/output/segments.json \
   --pack /app/work/translation_pack.json \
   --out-glossary /app/output/glossary.json \
-  --out-bilingual /app/work/bilingual_segments.json
+  --out-bilingual /app/output/bilingual_segments.json
 ```
+若题面提供了强制用户术语表，附加 `--user-glossary /input/<glossary>.json`（脚本会校验全部用户强制术语无遗漏、无冲突）。
 编写 `translations` 时严格遵守：
 - **首次缩写**：同句同时保留锁定中文全称与英文缩写（建议 `锁定中文全称（ABBR）`）；
-- **不变锚点**：原样保留所有 `invariants`（数值+单位、`$...$` / `Eq. (1)`、`Fig. 2a`、`[1, 2]`）；
+- **不变锚点**：原样保留所有 `invariants`（数值+单位、负号、科学计数法、`$...$` / `Eq. (1)`、`Fig. 2a`、`[1, 2]`）；
 - **逻辑守恒**：严禁删改 `not/never/only/may/might/suggest/whereas/although` 等否定与或然限定强度；
 - **参考文献**：`unit_type == "reference"` 可不填，脚本自动保持 `keep_original` 原样输出。
 
 ### 步骤 3：四维确定性质量核验与迭代修正
-运行 `<SKILL_DIR>/scripts/verify_translation.py`：
+运行 `<SKILL_DIR>/scripts/verify_translation.py`（全篇译完终审时加 `--strict-exit`；增量批次早存盘时可不加 `--strict-exit`）：
 ```bash
 python -B "<SKILL_DIR>/scripts/verify_translation.py" \
-  --segments /app/work/segments.json \
+  --segments /app/output/segments.json \
   --glossary /app/output/glossary.json \
-  --bilingual /app/work/bilingual_segments.json \
-  --out-json /app/work/translation_audit.json \
+  --bilingual /app/output/bilingual_segments.json \
+  --out-json /app/output/translation_audit.json \
   --out-md /app/output/translation_audit.md \
   --strict-exit
 ```
-若返回非零退出码（存在漏段、术语漂移、数值/引用/公式失配或否定/限定强度丢失），根据 `/app/output/translation_audit.md` 定位到具体 `SEG-xxxx` 修改 `translation_pack.json` 后重跑 `apply_translation_pack.py` 与 `verify_translation.py`，直至 `critical_or_high_issue_count == 0`。
+若终审返回非零退出码（存在漏段、额外段、术语漂移、数值-单位错配、负号丢失、定位缺失/篡改或否定/限定强度丢失），根据 `/app/output/translation_audit.md` 定位到具体 `SEG-xxxx` 修改 `translation_pack.json` 后重跑步骤 2–3，最多迭代 **3 轮**；通过后立即进入步骤 4 并停机；若第 3 轮仍存在未清零问题，同样立即执行步骤 4 以最新审计结果诚实落盘 `partial` 级 `/app/output/result.json` 并停机。
 
 ### 步骤 4：渲染双语稿件并组装 Harbor `result.json`
 ```bash
 python -B "<SKILL_DIR>/scripts/render_bilingual.py" \
-  --bilingual /app/work/bilingual_segments.json \
+  --bilingual /app/output/bilingual_segments.json \
   --glossary /app/output/glossary.json \
-  --audit /app/work/translation_audit.json \
+  --segments /app/output/segments.json \
+  --audit /app/output/translation_audit.json \
   --out-bilingual-md /app/output/bilingual_translation.md \
   --out-clean-md /app/output/translated_manuscript.md
 
 python -B "<SKILL_DIR>/scripts/build_result_json.py" \
   --case-json /input/case.json \
-  --segments /app/work/segments.json \
+  --segments /app/output/segments.json \
   --glossary /app/output/glossary.json \
-  --bilingual /app/work/bilingual_segments.json \
-  --audit /app/work/translation_audit.json \
+  --bilingual /app/output/bilingual_segments.json \
+  --audit /app/output/translation_audit.json \
   --bilingual-md /app/output/bilingual_translation.md \
   --clean-md /app/output/translated_manuscript.md \
   --out /app/output/result.json
 ```
+`build_result_json.py` 内置 SHA-256 审计内容绑定、递归契约校验与单调状态守卫（不可抬高失败状态、不可篡改 `case_id` 或受保护派生字段）；若 `contract_valid: false` 返回 `exit 2`，最多对照 `contract_errors` 补充非受保护契约字段（`--overrides-json`）并重跑 **2 轮**，仍无法满足则保留诚实 `failed` 结果停机。
 
 ## 5. 异常处理与边界策略
 

@@ -16,11 +16,24 @@ import sys
 from pathlib import Path
 from typing import Any
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from contract_guard import (  # noqa: E402
+    ContractGuardError,
+    assert_safe_io_paths,
+    canonical_json_sha256,
+    dump_text_atomic,
+    load_strict_json_object,
+)
+
 
 def render_bilingual_markdown(
     bilingual_data: dict[str, Any],
     glossary_data: dict[str, Any],
     audit_data: dict[str, Any] | None = None,
+    segments_data: dict[str, Any] | None = None,
 ) -> str:
     src_file = bilingual_data.get("source_file") or "unknown"
     segs = bilingual_data.get("segments") or []
@@ -36,14 +49,28 @@ def render_bilingual_markdown(
         f"- **源文献**：`{src_file}`",
         f"- **段落单元总数**：`{len(segs)}`",
     ]
-    if audit_data:
-        m = audit_data.get("metrics") or {}
-        lines.append(
-            f"- **核验状态**：`{audit_data.get('overall_status')}` | "
-            f"段落覆盖 `{m.get('segment_coverage_rate', 0) * 100:.1f}%` | "
-            f"术语一致 `{m.get('term_consistency_rate', 0) * 100:.1f}%` | "
-            f"锚点守恒 `{m.get('invariant_conservation_rate', 0) * 100:.1f}%`"
+    if audit_data is not None:
+        digests = audit_data.get("input_digests")
+        stale = (
+            not isinstance(digests, dict)
+            or digests.get("bilingual_sha256") != canonical_json_sha256(bilingual_data)
+            or digests.get("glossary_sha256") != canonical_json_sha256(glossary_data)
+            or (
+                segments_data is not None
+                and digests.get("segments_sha256") != canonical_json_sha256(segments_data)
+            )
         )
+        if stale:
+            lines.append("- **核验状态**：`stale_audit_mismatch`（审计文件缺少有效输入摘要或与当前译文/术语表/源分段不匹配，已隐藏旧指标）")
+            audit_data = None
+        else:
+            m = audit_data.get("metrics") or {}
+            lines.append(
+                f"- **核验状态**：`{audit_data.get('overall_status')}` | "
+                f"段落覆盖 `{m.get('segment_coverage_rate', 0) * 100:.1f}%` | "
+                f"术语一致 `{m.get('term_consistency_rate', 0) * 100:.1f}%` | "
+                f"锚点守恒 `{m.get('invariant_conservation_rate', 0) * 100:.1f}%`"
+            )
     lines.extend(["", "## 1. 锁定术语表（Locked Domain Glossary）", ""])
     if terms:
         lines.extend(
@@ -57,8 +84,9 @@ def render_bilingual_markdown(
             abbr = str(t.get("abbr") or "-").replace("|", "\\|")
             zh = str(t.get("zh_locked") or t.get("zh") or "").replace("|", "\\|")
             forb = ", ".join(t.get("forbidden_zh") or []) or "-"
+            forb_esc = forb.replace("|", "\\|")
             locked = "✅ 已锁定" if (t.get("locked") or t.get("zh_locked")) else "待确认"
-            lines.append(f"| `{en}` | `{abbr}` | {zh} | {forb.replace('|', '\\|')} | {locked} |")
+            lines.append(f"| `{en}` | `{abbr}` | {zh} | {forb_esc} | {locked} |")
     else:
         lines.append("- 未提供额外术语条目。")
 
@@ -139,38 +167,48 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Render bilingual markdown and clean translated manuscript.")
     parser.add_argument("--bilingual", required=True, help="Path to bilingual_segments.json.")
     parser.add_argument("--glossary", required=True, help="Path to locked glossary.json.")
+    parser.add_argument("--segments", default=None, help="Optional path to segments.json for full audit digest binding.")
     parser.add_argument("--audit", default=None, help="Optional path to translation_audit.json.")
     parser.add_argument("--out-bilingual-md", required=True, help="Output path for bilingual_translation.md.")
     parser.add_argument("--out-clean-md", required=True, help="Output path for translated_manuscript.md.")
     args = parser.parse_args()
 
-    bi_data = json.loads(Path(args.bilingual).read_text(encoding="utf-8-sig"))
-    gl_data = json.loads(Path(args.glossary).read_text(encoding="utf-8-sig"))
-    au_data = json.loads(Path(args.audit).read_text(encoding="utf-8-sig")) if args.audit and Path(args.audit).exists() else None
+    try:
+        p_bi_in = Path(args.bilingual)
+        p_gl_in = Path(args.glossary)
+        p_seg_in = Path(args.segments) if args.segments else None
+        p_au_in = Path(args.audit) if args.audit else None
+        p_bi = Path(args.out_bilingual_md)
+        p_clean = Path(args.out_clean_md)
+        assert_safe_io_paths([p_bi_in, p_gl_in, p_seg_in, p_au_in], [p_bi, p_clean])
 
-    bi_md = render_bilingual_markdown(bi_data, gl_data, au_data)
-    clean_md = render_clean_manuscript(bi_data)
+        bi_data = load_strict_json_object(p_bi_in, label="bilingual_segments.json")
+        gl_data = load_strict_json_object(p_gl_in, label="glossary.json")
+        seg_data = load_strict_json_object(p_seg_in, label="segments.json") if p_seg_in else None
+        au_data = load_strict_json_object(p_au_in, label="translation_audit.json") if p_au_in else None
 
-    p_bi = Path(args.out_bilingual_md)
-    p_clean = Path(args.out_clean_md)
-    p_bi.parent.mkdir(parents=True, exist_ok=True)
-    p_clean.parent.mkdir(parents=True, exist_ok=True)
-    p_bi.write_text(bi_md, encoding="utf-8")
-    p_clean.write_text(clean_md, encoding="utf-8")
+        bi_md = render_bilingual_markdown(bi_data, gl_data, au_data, seg_data)
+        clean_md = render_clean_manuscript(bi_data)
 
-    print(
-        json.dumps(
-            {
-                "status": "ok",
-                "segments_rendered": len(bi_data.get("segments") or []),
-                "out_bilingual_md": p_bi.as_posix(),
-                "out_clean_md": p_clean.as_posix(),
-            },
-            ensure_ascii=False,
-            indent=2,
+        dump_text_atomic(p_bi, bi_md)
+        dump_text_atomic(p_clean, clean_md)
+
+        print(
+            json.dumps(
+                {
+                    "status": "ok",
+                    "segments_rendered": len(bi_data.get("segments") or []),
+                    "out_bilingual_md": p_bi.as_posix(),
+                    "out_clean_md": p_clean.as_posix(),
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
         )
-    )
-    return 0
+        return 0
+    except ContractGuardError as exc:
+        print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
