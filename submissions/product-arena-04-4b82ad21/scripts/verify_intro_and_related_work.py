@@ -15,10 +15,13 @@ Audits a Markdown (.md) or LaTeX (.tex) draft against `material_catalog.json` an
 
 from __future__ import annotations
 
+import sys
+
+sys.dont_write_bytecode = True
+
 import argparse
 import json
 import re
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -76,7 +79,7 @@ EXAGGERATED_CONTRIB_RE = re.compile(
 )
 
 METRIC_VALUE_RE = re.compile(
-    r"(?:±\s*)?(\d+(?:\.\d+)?)\s*(%|kV|MV/m|V|mV|N|mN|kPa|MPa|Pa|mm|μm|um|nm|cm|ms|s|Hz|kHz|dB|fps|mW|W|°C)\b"
+    r"(?:±\s*)?(\d+(?:\.\d+)?)\s*(%|kV|MV/m|V|mV|A|mA|μA|uA|Ω|N|mN|kPa|MPa|GPa|Pa|mm|μm|um|nm|cm|ms|ns|ps|s|min|h|Hz|kHz|MHz|GHz|dB|fps|mW|W|°C|K|eV|keV|MeV|mol|mmol|μL|mL|mg|g|kg|GB|MB|TB|x|×)(?![A-Za-z])"
 )
 FIG_TABLE_RE = re.compile(
     r"\b(Fig(?:ure)?\.?\s*\d+[A-Za-z]?|Table\s*[IVX\d]+|图\s*\d+[A-Za-z]?|表\s*\d+)\b",
@@ -86,9 +89,37 @@ OWN_TAG_RE = re.compile(r"\b(OWN-\d{3,4})\b")
 LIT_TAG_RE = re.compile(r"\b(LIT-\d{3,4})\b")
 LATEX_CITE_RE = re.compile(r"\\cite[tp]?\*?\{([^}]+)\}")
 NUMERIC_BRACKET_RE = re.compile(r"\[(\d+(?:\s*[\-,–]\s*\d+|\s*,\s*\d+)*)\](?!\()")
-AUTHOR_YEAR_PAREN_RE = re.compile(r"\(([A-Z][A-Za-z\-]+)\s+et\s+al\.?,?\s*(19[89]\d|20[0-2]\d)[a-z]?\)")
-AUTHOR_YEAR_INLINE_RE = re.compile(r"\b([A-Z][A-Za-z\-]+)\s+et\s+al\.?\s*\((19[89]\d|20[0-2]\d)[a-z]?\)")
+AUTHOR_YEAR_PAREN_GROUP_RE = re.compile(r"[\(（]([^()（）]{4,240})[\)）]")
+AUTHOR_YEAR_ITEM_RE = re.compile(
+    r"^\s*([A-Z][A-Za-z\u00C0-\u024F\-]+|[\u4e00-\u9fff]{2,4})"
+    r"(?:\s+(?:et\s+al\.?|and\s+[A-Z][A-Za-z\u00C0-\u024F\-]+|&\s*[A-Z][A-Za-z\u00C0-\u024F\-]+|&\s*[\u4e00-\u9fff]{2,4}|等人?|与\s*[\u4e00-\u9fff]{2,4}))?"
+    r"\s*[,，]\s*(19[89]\d|20[0-2]\d)[a-z]?\s*$"
+)
+AUTHOR_YEAR_INLINE_RE = re.compile(
+    r"(?:\b([A-Z][A-Za-z\u00C0-\u024F\-]+)\s+(?:et\s+al\.?|(?:and|&)\s+[A-Z][A-Za-z\u00C0-\u024F\-]+)|([\u4e00-\u9fff]{2,4})\s*等人?)"
+    r"\s*[\(（]\s*(19[89]\d|20[0-2]\d)[a-z]?\s*[\)）]"
+)
 DOI_RE = re.compile(r"\b(10\.\d{4,9}/[-._;()/:A-Za-z0-9]+)\b")
+
+
+def extract_author_year_citations(text: str) -> list[tuple[str, str, str]]:
+    """Extract (first_author_surname, year, display_token) from parenthetical and inline author-year citations."""
+    hits: list[tuple[str, str, str]] = []
+    for grp in AUTHOR_YEAR_PAREN_GROUP_RE.findall(text):
+        parts = [p.strip() for p in re.split(r"[;；]", grp) if p.strip()]
+        matched_parts: list[tuple[str, str, str]] = []
+        for part in parts:
+            m = AUTHOR_YEAR_ITEM_RE.match(part)
+            if m:
+                matched_parts.append((m.group(1), m.group(2), part))
+        if matched_parts and len(matched_parts) == len(parts):
+            hits.extend(matched_parts)
+    for m in AUTHOR_YEAR_INLINE_RE.finditer(text):
+        surname = m.group(1) or m.group(2)
+        yr = m.group(3)
+        if surname and yr:
+            hits.append((surname, yr, m.group(0)))
+    return hits
 
 
 def clean_ws(text: str) -> str:
@@ -96,12 +127,48 @@ def clean_ws(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def split_sentences(paragraph: str) -> list[str]:
-    protected = paragraph
-    for abbr in ("et al.", "Fig.", "Figs.", "Eq.", "Eqs.", "vol.", "Vol.", "no.", "No.", "pp.", "vs.", "e.g.", "i.e.", "Dr.", "Prof.", "Ref.", "Refs."):
+ABBR_PROTECT = (
+    "et al.", "Fig.", "Figs.", "Eq.", "Eqs.", "vol.", "Vol.", "no.", "No.",
+    "pp.", "vs.", "e.g.", "i.e.", "Dr.", "Prof.", "Ref.", "Refs.",
+)
+
+
+def _protect_abbreviations(text: str) -> str:
+    protected = text
+    for abbr in ABBR_PROTECT:
         protected = protected.replace(abbr, abbr.replace(".", "<DOT>"))
+    return protected
+
+
+def split_sentences(paragraph: str) -> list[str]:
+    protected = _protect_abbreviations(paragraph)
     parts = re.split(r"(?<=[。！？!?])\s*|(?<=\.)\s+(?=[A-Z\[\"\\“\u4e00-\u9fff])", protected)
     return [clean_ws(p.replace("<DOT>", ".")) for p in parts if clean_ws(p)]
+
+
+def split_clauses(text: str) -> list[str]:
+    """Split prose into clauses on ;/sentence endings without breaking abbreviations or decimals like 15.8."""
+    protected = _protect_abbreviations(text)
+    parts = re.split(r"[;；。！？!?\n]+|\.(?=\s|$)", protected)
+    return [p.replace("<DOT>", ".").strip() for p in parts if p.strip()]
+
+
+OWN_CLAIM_CUE_RE = re.compile(
+    r"(\b(?:our|we|this\s+(?:paper|work|study)|the\s+proposed)\b|"
+    r"本文|本方法|本工作|本研究|所提(?:方法|结构|策略|模型))",
+    re.IGNORECASE,
+)
+BASELINE_ATTR_RE = re.compile(
+    r"(\b(?:vs\.?|versus|compared\s+(?:with|to)|outperform(?:s|ing)?|surpass(?:es|ing)?|"
+    r"overcom(?:e|es|ing)|exceed(?:s|ing)?|over|than|from|against|baseline|prior|existing|previous)\b|"
+    r"相比|较|优于|高于|低于|超越|克服|不同于|基线|已有|文献)",
+    re.IGNORECASE,
+)
+POST_METRIC_BASELINE_RE = re.compile(
+    r"^\s*(?:in|from|of|reported\s+(?:in|by)|observed\s+in|on|baseline)?\s*(?:\[\d+\]|\[LIT-\d+\]|\\cite|\([A-Z]|基线|文献)|"
+    r"^[^.;\n]{0,45}\b(?:reported|observed|shown|established)\s+(?:in|by)\s+(?:\[\d+\]|\[LIT-\d+\]|\\cite|\([A-Z])",
+    re.IGNORECASE,
+)
 
 
 def normalize_unit(unit: str) -> str:
@@ -140,7 +207,7 @@ def parse_draft_structure(draft_text: str) -> dict[str, Any]:
             return "research_gap"
         if any(k in low for k in ["related work", "prior work", "literature review", "相关工作", "文献综述", "国内外研究现状", "技术路线比较"]):
             return "related_work"
-        if any(k in low for k in ["appendix", "mapping", "traceability", "来源映射", "证据对照", "修改记录"]):
+        if any(k in low for k in ["appendix", "mapping", "traceability", "scope boundar", "excluded planned", "适用边界", "未开展计划", "来源映射", "证据对照", "修改记录"]):
             return "appendix_mapping"
         return "background"
 
@@ -321,6 +388,7 @@ def parse_draft_reference_list(sections: list[dict[str, Any]], lit_corpus: list[
             m_num = re.match(r"^(?:[-*]\s*)?\[(\d+)\]\s+(.+)$", s)
             m_ol = re.match(r"^(\d+)\.\s+(.+)$", s)
             m_bib = re.match(r"^\\bibitem(?:\[[^\]]*\])?\{([^}]+)\}\s*(.*)$", s)
+            m_bullet = re.match(r"^[-*]\s+(.+)$", s)
             if m_num:
                 flush_ref()
                 cur_num, cur_key, cur_buf, cur_line = m_num.group(1), None, [m_num.group(2)], lineno
@@ -330,6 +398,9 @@ def parse_draft_reference_list(sections: list[dict[str, Any]], lit_corpus: list[
             elif m_ol and not cur_num:
                 flush_ref()
                 cur_num, cur_key, cur_buf, cur_line = m_ol.group(1), None, [m_ol.group(2)], lineno
+            elif m_bullet:
+                flush_ref()
+                cur_num, cur_key, cur_buf, cur_line = None, None, [m_bullet.group(1)], lineno
             else:
                 if cur_buf:
                     cur_buf.append(s)
@@ -453,6 +524,61 @@ def build_own_verification_index(own_facts: list[dict[str, Any]]) -> dict[str, A
     }
 
 
+def _audit_bound_own_evidence(
+    linked_own_ids: list[str],
+    own_index: dict[str, Any],
+    locator: str,
+    label: str,
+    issues: list[dict[str, Any]],
+) -> tuple[set[str], set[tuple[float, str]]]:
+    """Validate OWN-xxx bindings and collect strictly bound Fig/Table and metric whitelists (zero global fallback)."""
+    if own_index["verified_facts"] and not linked_own_ids:
+        issues.append(
+            {
+                "pillar": "对得上",
+                "code": "contribution_missing_own_fact_binding",
+                "severity": "error",
+                "locator": locator,
+                "message": f"{label} has no explicit [OWN-xxx] tag or blueprint grounded_own_ids binding.",
+                "suggestion": "Bind every contribution bullet to verified OWN-xxx IDs in the draft or argument_blueprint.json.",
+            }
+        )
+    allowed_figs: set[str] = set()
+    allowed_metrics: set[tuple[float, str]] = set()
+    for oid in linked_own_ids:
+        fact = own_index["by_id"].get(oid)
+        if fact is None:
+            issues.append(
+                {
+                    "pillar": "对得上",
+                    "code": "contribution_references_nonexistent_own_id",
+                    "severity": "error",
+                    "locator": locator,
+                    "message": f"{label} cites '{oid}', which does not exist in material_catalog.json.",
+                    "suggestion": "Use valid OWN-xxx IDs extracted by catalog_research_materials.py.",
+                }
+            )
+        elif fact.get("status") == "planned_or_pending":
+            issues.append(
+                {
+                    "pillar": "对得上",
+                    "code": "pending_work_claimed_as_contribution",
+                    "severity": "error",
+                    "locator": locator,
+                    "message": f"{label} binds to '{oid}', which is marked 'planned_or_pending' ({fact.get('statement', '')[:80]}).",
+                    "suggestion": "Remove unperformed/pending tasks from Contributions; move them to Future Work or Limitations.",
+                }
+            )
+        else:
+            for ref in fact.get("figure_or_table_refs", []):
+                allowed_figs.add(normalize_fig_table(ref))
+            for m_f in FIG_TABLE_RE.finditer(fact.get("statement", "")):
+                allowed_figs.add(normalize_fig_table(m_f.group(1)))
+            for m_v in METRIC_VALUE_RE.finditer(fact.get("statement", "")):
+                allowed_metrics.add((round(float(m_v.group(1)), 4), normalize_unit(m_v.group(2))))
+    return allowed_figs, allowed_metrics
+
+
 # ---------------------------------------------------------------------------
 # Four-Pillar Verification Engine
 # ---------------------------------------------------------------------------
@@ -506,7 +632,7 @@ def run_verification(
                         or NUMERIC_BRACKET_RE.search(window)
                         or LATEX_CITE_RE.search(window)
                         or LIT_TAG_RE.search(window)
-                        or AUTHOR_YEAR_PAREN_RE.search(window)
+                        or extract_author_year_citations(window)
                     )
                     sev = "warning" if has_anchor else "error"
                     code = "cliche_opening_phrase" if has_anchor else "hollow_cliche_opening"
@@ -529,8 +655,7 @@ def run_verification(
         or NUMERIC_BRACKET_RE.search(bg_blob)
         or LATEX_CITE_RE.search(bg_blob)
         or LIT_TAG_RE.search(bg_blob)
-        or AUTHOR_YEAR_PAREN_RE.search(bg_blob)
-        or AUTHOR_YEAR_INLINE_RE.search(bg_blob)
+        or extract_author_year_citations(bg_blob)
         or "[待补充文献证据]" in bg_blob
     )
     if bg_paragraphs and not bg_grounded:
@@ -587,7 +712,8 @@ def run_verification(
                 streak_examples = []
 
     has_comparison_table = bool(
-        re.search(r"^\|.+\|\s*\n\|[\s:\-\|]+\|", body_text, re.MULTILINE) or "\\begin{tabular}" in body_text
+        re.search(r"^\|.+\|\s*\n\|[\s:\-\|]+\|", body_text, re.MULTILINE)
+        or re.search(r"\\begin\{(?:tabular\*?|tabularx|longtable|xltabular|tabulary)\}", body_text)
     )
     rw_subheadings = [s["heading"] for s in sections if s["role"] == "related_work" and s.get("level", 1) >= 2]
     has_comparative_discourse = len(COMPARATIVE_MARKERS_RE.findall(body_text)) >= 2
@@ -678,7 +804,8 @@ def run_verification(
         r"to\s+bridge\s+this\s+gap|研究空白|亟待解决|尚未同时兼顾|现有(?:研究|方法|工作)(?:仍|普遍)?(?:缺乏|难以|存在)|针对上述(?:不足|瓶颈|缺口))",
         re.IGNORECASE,
     )
-    has_gap_argument_in_draft = bool(gap_cue_re.search(body_text))
+    has_gap_section = any(p["role"] == "research_gap" and len(p["text"].strip()) >= 25 for p in body_paragraphs)
+    has_gap_argument_in_draft = bool(gap_cue_re.search(body_text)) or has_gap_section
     if not has_gap_argument_in_draft:
         issues.append(
             {
@@ -748,8 +875,22 @@ def run_verification(
     # -----------------------------------------------------------------------
     # Pillar 4A: 对得上 — Contribution 1:1 Alignment with Verified Own-Work Facts
     # -----------------------------------------------------------------------
+    ref_info = parse_draft_reference_list(sections, lit_corpus)
     contrib_items = extract_contribution_items(sections, paragraphs)
-    blueprint_contribs = (blueprint or {}).get("contributions_map", [])
+    # Support both canonical `contributions` / `grounded_own_ids` and legacy `contributions_map` / `own_fact_ids`
+    blueprint_contribs = (blueprint or {}).get("contributions") or (blueprint or {}).get("contributions_map") or []
+
+    # Build per-literature verified metric index so baseline numbers are verified ONLY against actually cited LIT-xxx
+    lit_metrics_by_id: dict[str, set[tuple[float, str]]] = {}
+    for litem in readable_lits:
+        lid = litem["lit_id"]
+        mset: set[tuple[float, str]] = set()
+        for m_str in litem.get("conditions_and_metrics") or []:
+            for mm in METRIC_VALUE_RE.finditer(str(m_str)):
+                mset.add((round(float(mm.group(1)), 4), normalize_unit(mm.group(2))))
+        for mm in METRIC_VALUE_RE.finditer(str(litem.get("problem_and_method") or "")):
+            mset.add((round(float(mm.group(1)), 4), normalize_unit(mm.group(2))))
+        lit_metrics_by_id[lid] = mset
 
     if not contrib_items:
         issues.append(
@@ -769,45 +910,17 @@ def run_verification(
         inline_own_ids = OWN_TAG_RE.findall(c_text)
         bp_own_ids: list[str] = []
         if idx <= len(blueprint_contribs) and isinstance(blueprint_contribs[idx - 1], dict):
-            bp_own_ids = blueprint_contribs[idx - 1].get("own_fact_ids", [])
+            bp_rec = blueprint_contribs[idx - 1]
+            bp_own_ids = list(bp_rec.get("grounded_own_ids") or bp_rec.get("own_fact_ids") or [])
         linked_own_ids = list(dict.fromkeys(inline_own_ids + bp_own_ids))
 
-        if own_index["verified_facts"] and not linked_own_ids:
-            issues.append(
-                {
-                    "pillar": "对得上",
-                    "code": "contribution_missing_own_fact_binding",
-                    "severity": "warning",
-                    "locator": f"L{c_line} (Contribution #{idx})",
-                    "message": f"Contribution #{idx} has no explicit [OWN-xxx] tag or blueprint own_fact_ids binding.",
-                    "suggestion": "Bind every contribution bullet to verified OWN-xxx IDs in the draft or argument_blueprint.json.",
-                }
-            )
-
-        for oid in linked_own_ids:
-            fact = own_index["by_id"].get(oid)
-            if fact is None:
-                issues.append(
-                    {
-                        "pillar": "对得上",
-                        "code": "contribution_references_nonexistent_own_id",
-                        "severity": "error",
-                        "locator": f"L{c_line} (Contribution #{idx})",
-                        "message": f"Contribution #{idx} cites '{oid}', which does not exist in material_catalog.json.",
-                        "suggestion": "Use valid OWN-xxx IDs extracted by catalog_research_materials.py.",
-                    }
-                )
-            elif fact.get("status") == "planned_or_pending":
-                issues.append(
-                    {
-                        "pillar": "对得上",
-                        "code": "pending_work_claimed_as_contribution",
-                        "severity": "error",
-                        "locator": f"L{c_line} (Contribution #{idx})",
-                        "message": f"Contribution #{idx} binds to '{oid}', which is marked 'planned_or_pending' ({fact.get('statement', '')[:80]}).",
-                        "suggestion": "Remove unperformed/pending tasks from Contributions; move them to Future Work or Limitations.",
-                    }
-                )
+        allowed_figs, allowed_metrics = _audit_bound_own_evidence(
+            linked_own_ids=linked_own_ids,
+            own_index=own_index,
+            locator=f"L{c_line} (Contribution #{idx})",
+            label=f"Contribution #{idx}",
+            issues=issues,
+        )
 
         # Check exaggerated generalization
         if EXAGGERATED_CONTRIB_RE.search(c_text):
@@ -822,35 +935,79 @@ def run_verification(
                 }
             )
 
-        # Check Fig/Table references inside contribution
-        for m_ft in FIG_TABLE_RE.finditer(c_text):
-            norm_ft = normalize_fig_table(m_ft.group(1))
-            if own_index["verified_figs"] and norm_ft not in own_index["verified_figs"]:
+        # Check Fig/Table references (BOTH in prose c_text AND structured blueprint figure_or_table_refs)
+        checked_fig_tokens: list[tuple[str, str]] = [(m_ft.group(1), "prose") for m_ft in FIG_TABLE_RE.finditer(c_text)]
+        if idx <= len(blueprint_contribs) and isinstance(blueprint_contribs[idx - 1], dict):
+            for sref in blueprint_contribs[idx - 1].get("figure_or_table_refs") or []:
+                sref_str = str(sref).strip()
+                if sref_str:
+                    checked_fig_tokens.append((sref_str, "blueprint.figure_or_table_refs"))
+        for raw_ft, src_kind in checked_fig_tokens:
+            norm_ft = normalize_fig_table(raw_ft)
+            if norm_ft not in allowed_figs:
                 issues.append(
                     {
                         "pillar": "对得上",
                         "code": "unverified_figure_or_table_in_contribution",
                         "severity": "error",
-                        "locator": f"L{c_line} (Contribution #{idx})",
-                        "message": f"Contribution #{idx} references '{m_ft.group(1)}', which is absent from verified own-work figures/tables ({sorted(own_index['verified_figs'])}).",
-                        "suggestion": "Only cite figures and tables actually present in verified own-work artifacts.",
+                        "locator": f"L{c_line} (Contribution #{idx} · {src_kind})",
+                        "message": f"Contribution #{idx} references '{raw_ft}' ({src_kind}), which is absent from its bound verified own-work figures/tables ({sorted(allowed_figs)}).",
+                        "suggestion": "Only cite figures and tables present in the verified OWN-xxx facts bound to this contribution.",
                     }
                 )
 
-        # Check quantitative metric values inside contribution
-        if "[待作者确认" not in c_text:
-            for m_val in METRIC_VALUE_RE.finditer(c_text):
+        # Check quantitative metric values strictly against bound OWN-xxx facts or specifically cited baseline clauses
+        c_cited_lits: set[str] = set()
+        for lid in LIT_TAG_RE.findall(c_text):
+            if lid in lit_metrics_by_id:
+                c_cited_lits.add(lid)
+        for raw_keys in LATEX_CITE_RE.findall(c_text):
+            for k in [x.strip().lower() for x in raw_keys.split(",") if x.strip()]:
+                if k in lit_by_key:
+                    c_cited_lits.add(lit_by_key[k]["lit_id"])
+        for raw_grp in NUMERIC_BRACKET_RE.findall(c_text):
+            for part in raw_grp.split(","):
+                part = part.strip()
+                if part.isdigit() and part in ref_info["numeric_map"]:
+                    mlid = ref_info["numeric_map"][part].get("matched_lit_id")
+                    if mlid:
+                        c_cited_lits.add(mlid)
+        for sname_raw, yr, _ in extract_author_year_citations(c_text):
+            sn = sname_raw.lower()
+            for item in readable_lits:
+                if extract_first_author_surname(item.get("authors", "")) == sn and str(item.get("year", "")) == yr:
+                    c_cited_lits.add(item["lit_id"])
+                    break
+        bound_lit_metrics: set[tuple[float, str]] = set()
+        for lid in c_cited_lits:
+            bound_lit_metrics.update(lit_metrics_by_id.get(lid, set()))
+
+        # Exempt ONLY metrics immediately adjacent to `[待作者确认` in the same sub-phrase, and require genuine baseline attribution
+        for clause in split_clauses(c_text):
+            for m_val in METRIC_VALUE_RE.finditer(clause):
                 num = round(float(m_val.group(1)), 4)
                 unit = normalize_unit(m_val.group(2))
-                if own_index["verified_metrics"] and (num, unit) not in own_index["verified_metrics"]:
+                pair = (num, unit)
+                if pair not in allowed_metrics:
+                    local_confirm_win = clause[max(0, m_val.start() - 25) : min(len(clause), m_val.end() + 25)]
+                    if "[待作者确认" in local_confirm_win and not re.search(r"[,，]|\band\b", local_confirm_win):
+                        continue
+                    prefix = clause[: m_val.start()]
+                    suffix = clause[m_val.end() :]
+                    last_own = max((m.start() for m in OWN_CLAIM_CUE_RE.finditer(prefix)), default=-1)
+                    last_base = max((m.start() for m in BASELINE_ATTR_RE.finditer(prefix)), default=-1)
+                    post_base = bool(POST_METRIC_BASELINE_RE.match(suffix))
+                    attributed_as_baseline = post_base or (last_base >= 0 and last_base > last_own)
+                    if pair in bound_lit_metrics and attributed_as_baseline:
+                        continue
                     issues.append(
                         {
                             "pillar": "对得上",
                             "code": "unverified_or_inflated_metric_in_contribution",
                             "severity": "error",
                             "locator": f"L{c_line} (Contribution #{idx})",
-                            "message": f"Contribution #{idx} claims quantitative value '{m_val.group(0)}', which does not match any verified metric in own_work_facts.",
-                            "suggestion": "Align contribution numbers strictly with verified experimental/simulation outputs; never invent or round into unverified values.",
+                            "message": f"Contribution #{idx} claims quantitative value '{m_val.group(0)}', which does not match its bound OWN-xxx facts (or a clearly attributed cited baseline).",
+                            "suggestion": "Align contribution numbers strictly with the bound OWN-xxx facts, or attribute baseline numbers explicitly with comparative phrasing and citation.",
                         }
                     )
 
@@ -876,10 +1033,37 @@ def run_verification(
                     )
                     break
 
+    # Also audit any extra blueprint contributions beyond extracted draft bullets (prevents unverified blueprint entries in standalone mode)
+    for b_idx in range(len(contrib_items), len(blueprint_contribs)):
+        bp_rec = blueprint_contribs[b_idx]
+        if not isinstance(bp_rec, dict):
+            continue
+        cid = bp_rec.get("contrib_id", f"C{b_idx + 1}")
+        bp_oids = list(bp_rec.get("grounded_own_ids") or bp_rec.get("own_fact_ids") or [])
+        bp_allowed_figs, _ = _audit_bound_own_evidence(
+            linked_own_ids=bp_oids,
+            own_index=own_index,
+            locator=f"blueprint.{cid}",
+            label=f"Blueprint contribution '{cid}'",
+            issues=issues,
+        )
+        for sref in bp_rec.get("figure_or_table_refs") or []:
+            sref_str = str(sref).strip()
+            if sref_str and normalize_fig_table(sref_str) not in bp_allowed_figs:
+                issues.append(
+                    {
+                        "pillar": "对得上",
+                        "code": "unverified_figure_or_table_in_contribution",
+                        "severity": "error",
+                        "locator": f"blueprint.{cid}",
+                        "message": f"Blueprint contribution '{cid}' references '{sref_str}', absent from its bound verified OWN-xxx figures/tables.",
+                        "suggestion": "Only cite figures/tables present in the bound verified OWN-xxx facts.",
+                    }
+                )
+
     # -----------------------------------------------------------------------
     # Pillar 4B: 对得上 — Zero-Hallucination Citation & Metadata Audit
     # -----------------------------------------------------------------------
-    ref_info = parse_draft_reference_list(sections, lit_corpus)
     for unm in ref_info["unmatched_reference_entries"]:
         issues.append(
             {
@@ -985,8 +1169,8 @@ def run_verification(
                             }
                         )
 
-        # 4. Author-Year citations: (Guo et al., 2020) / Guo et al. (2020)
-        for surname_raw, yr in AUTHOR_YEAR_PAREN_RE.findall(p_text) + AUTHOR_YEAR_INLINE_RE.findall(p_text):
+        # 4. Author-Year citations: (Guo et al., 2020), (Guo & Wang, 2020; Li, 2021), Guo et al. (2020), (张伟 等, 2024)
+        for surname_raw, yr, raw_tok in extract_author_year_citations(p_text):
             sname = surname_raw.lower()
             matched_ay = [
                 item
@@ -997,14 +1181,14 @@ def run_verification(
             if matched_ay:
                 cited_lit_ids.add(matched_ay[0]["lit_id"])
             else:
-                hallucinated_citations.append({"token": f"{surname_raw} et al. ({yr})", "line": p_line})
+                hallucinated_citations.append({"token": raw_tok, "line": p_line})
                 issues.append(
                     {
                         "pillar": "对得上",
                         "code": "unverified_author_year_citation",
                         "severity": "error",
                         "locator": f"L{p_line}",
-                        "message": f"Author-year citation '{surname_raw} et al. ({yr})' does not match any author+year in literature_corpus.",
+                        "message": f"Author-year citation '{raw_tok}' does not match any author+year in literature_corpus.",
                         "suggestion": "Verify author spelling and publication year against material_catalog.json.",
                     }
                 )
@@ -1021,19 +1205,21 @@ def run_verification(
             }
         )
 
-    # Check unused reference entries in References list
-    for s_num, rec in ref_info["numeric_map"].items():
-        if s_num not in cited_numeric_indices:
-            issues.append(
-                {
-                    "pillar": "对得上",
-                    "code": "uncited_reference_entry",
-                    "severity": "warning",
-                    "locator": f"L{rec['line']} ([{s_num}])",
-                    "message": f"Reference [{s_num}] is listed in References but never cited in the body text.",
-                    "suggestion": "Cite [{s_num}] on a concrete claim in Related Work or remove uncited entries.",
-                }
-            )
+    # Check unused numeric reference entries only when numeric citations are in use
+    bp_style = ((blueprint or {}).get("citation_style") or "").lower()
+    if cited_numeric_indices or bp_style == "numeric" or (not cited_lit_ids and ref_info["numeric_map"]):
+        for s_num, rec in ref_info["numeric_map"].items():
+            if s_num not in cited_numeric_indices:
+                issues.append(
+                    {
+                        "pillar": "对得上",
+                        "code": "uncited_reference_entry",
+                        "severity": "warning",
+                        "locator": f"L{rec['line']} ([{s_num}])",
+                        "message": f"Reference [{s_num}] is listed in References but never cited in the body text.",
+                        "suggestion": "Cite [{s_num}] on a concrete claim in Related Work or remove uncited entries.",
+                    }
+                )
 
     # Coverage statistics
     readable_count = len(readable_lits)
@@ -1041,7 +1227,7 @@ def run_verification(
     cutoff_yr = catalog.get("corpus_stats", {}).get("recent_literature_cutoff_year", 2020)
     recent_lits = [x["lit_id"] for x in readable_lits if str(x.get("year", "")).isdigit() and int(x["year"]) >= cutoff_yr]
     cited_recent = [lid for lid in recent_lits if lid in cited_lit_ids]
-    recent_cov_ratio = round(len(cited_recent) / len(recent_lits), 4) if recent_lits else 1.0
+    recent_cov_ratio = round(len(cited_recent) / len(recent_lits), 4) if recent_lits else (0.0 if readable_count == 0 else 1.0)
 
     if readable_count > 0 and len(cited_lit_ids) == 0:
         issues.append(
@@ -1065,6 +1251,27 @@ def run_verification(
                 "suggestion": "Verify whether omitted papers represent key prior baselines or recent progress that should be compared.",
             }
         )
+
+    # Blueprint-to-draft alignment check: ensure every LIT-xxx in taxonomy_groups is actually cited in body
+    if blueprint is not None and readable_lits:
+        bp_lit_ids = {
+            lid
+            for grp in blueprint_groups
+            for lid in (grp.get("lit_ids") or [])
+            if lid in lit_by_id and lit_by_id[lid].get("readable", True)
+        }
+        uncited_bp = sorted(bp_lit_ids - cited_lit_ids)
+        if uncited_bp:
+            issues.append(
+                {
+                    "pillar": "对得上",
+                    "code": "blueprint_lit_not_cited_in_draft",
+                    "severity": "warning",
+                    "locator": "blueprint.taxonomy_groups",
+                    "message": f"Literature ID(s) {uncited_bp} appear in argument_blueprint taxonomy_groups but were never cited in the draft body.",
+                    "suggestion": "Cite every grouped literature record on a specific comparative claim in Related Work.",
+                }
+            )
 
     errors = [i for i in issues if i["severity"] == "error"]
     warnings = [i for i in issues if i["severity"] == "warning"]
@@ -1150,6 +1357,7 @@ def main() -> int:
     parser.add_argument("--blueprint", default=None, help="Optional path to argument_blueprint.json.")
     parser.add_argument("--out-json", required=True, help="Output JSON path for intro_audit.json.")
     parser.add_argument("--out-md", required=True, help="Output Markdown path for intro_audit.md.")
+    parser.add_argument("--strict", action="store_true", help="Exit with code 2 when any error is detected.")
     args = parser.parse_args()
 
     catalog = json.loads(Path(args.catalog).read_text(encoding="utf-8-sig"))
@@ -1183,6 +1391,8 @@ def main() -> int:
             indent=2,
         )
     )
+    if args.strict and report["error_count"] > 0:
+        return 2
     return 0
 
 

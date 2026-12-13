@@ -8,12 +8,16 @@ reference PDFs, and gracefully records unreadable/encrypted PDFs in `material_ga
 
 from __future__ import annotations
 
+import sys
+
+sys.dont_write_bytecode = True
+
 import argparse
 import csv
 import importlib.util
 import json
 import re
-import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +34,18 @@ SKIP_FILENAMES = {
     "result.json",
     "argument_blueprint.json",
     "argument_blueprint_example.json",
+    "challenge.json",
+    "config.json",
+    "resources.yaml",
+    "changelog.md",
+    "license",
+    "license.md",
+    "license.txt",
 }
+NON_BUSINESS_META_RE = re.compile(
+    r"(^|[_\-/])(rubric|instructions|instruction|prompt|guidelines|grading|scoring|output_contract|schema|harbor_contract)([_\-./]|$)",
+    re.IGNORECASE,
+)
 
 LIT_NAME_PATTERNS = re.compile(
     r"(^|[_\-/])(lit|literature|ref|refs|reference|references|paper|papers|corpus|bib|cards|related_work_notes)([_\-./]|$)",
@@ -63,7 +78,7 @@ FIG_TABLE_RE = re.compile(
     re.IGNORECASE,
 )
 METRIC_VALUE_RE = re.compile(
-    r"(?:±\s*)?\d+(?:\.\d+)?\s*(?:%|kV|MV/m|V|mV|N|mN|kPa|MPa|Pa|mm|μm|um|nm|cm|ms|s|Hz|kHz|dB|fps|mW|W|°C|g|kg|x|×)\b"
+    r"(?:±\s*)?\d+(?:\.\d+)?\s*(?:%|kV|MV/m|V|mV|A|mA|μA|uA|Ω|N|mN|kPa|MPa|GPa|Pa|mm|μm|um|nm|cm|ms|ns|ps|s|min|h|Hz|kHz|MHz|GHz|dB|fps|mW|W|°C|K|eV|keV|MeV|mol|mmol|μL|mL|mg|g|kg|GB|MB|TB|x|×)(?![A-Za-z])"
 )
 DOI_RE = re.compile(r"\b(10\.\d{4,9}/[-._;()/:A-Za-z0-9]+)\b")
 YEAR_RE = re.compile(r"\b(19[89]\d|20[0-2]\d)\b")
@@ -123,21 +138,99 @@ def make_cite_key(authors: str, year: str, fallback_stem: str) -> str:
 
 def infer_route_hint(text: str) -> str:
     low = text.lower()
-    if any(k in low for k in ["review", "survey", "overview", "comprehensive", "综述"]):
+    if re.search(r"(\breview\b|\bsurvey\b|\boverview\b|\bmeta-analysis\b|综述)", low):
         return "comprehensive_review_and_mechanism_taxonomy"
-    if any(k in low for k in ["soft", "dielectric-elastomer", "elastomer", "silicone", "ecoflex", "软体"]):
+    if re.search(r"(\bdiffusion\b|\bgenerative\b|\btransformer\b|\battention\b|\bllm\b|\bfoundation model\b|\bpretrain|\bgnn\b|\bgraph neural\b)", low):
+        return "neural_and_foundation_modeling"
+    if re.search(r"(\bretrieval\b|\brag\b|\bknowledge graph\b|\bsymbolic\b|\bontology\b|\breasoning\b)", low):
+        return "knowledge_and_retrieval_augmented_paradigm"
+    if re.search(r"(\bdft\b|\bab initio\b|\bmolecular dynamics\b|\bmonte carlo\b|\bfinite element\b|\bfem\b|\banalytical\b|\bfirst-principles\b|\bpde\b)", low):
+        return "physics_simulation_and_analytical_modeling"
+    if re.search(r"(\bclinical\b|\bcohort\b|\brandomized\b|\bin vivo\b|\bin vitro\b|\bassay\b|\bbiomarker\b|\bsequencing\b|\bcrispr\b)", low):
+        return "experimental_biomedical_or_clinical_route"
+    if re.search(r"(\bsynthesis\b|\bcatalyst\b|\belectrolyte\b|\balloy\b|\bpolymer\b|\bnanoparticle\b|\bperovskite\b|\bbattery\b)", low):
+        return "materials_synthesis_and_characterization_route"
+    if re.search(r"(\breinforcement learning\b|\bmpc\b|\bpid\b|\bmotion planning\b|\bslam\b|\bkinematics\b|\bcontrol\b)", low):
+        return "control_planning_and_autonomy_route"
+    if re.search(r"(\bdielectric[- ]elastomer\b|\belastomer\b|\bsilicone\b|\becoflex\b|\bsoft robot|\bsoft actuator|软体)", low):
         return "soft_elastomer_and_compliant_actuation"
-    if any(k in low for k in ["gecko", "fibrillar", "micro-pillar", "biomimetic", "hybrid", "active detachment", "pulse", "仿生", "去极化脉冲"]):
+    if re.search(r"(\bgecko\b|\bfibrillar\b|\bmicro-pillar\b|\bbiomimetic\b|\bactive detachment\b|\bbipolar pulse\b|仿生|去极化脉冲)", low):
         return "bio_inspired_microstructure_or_active_detachment"
-    if any(k in low for k in ["ceramic", "aln", "alumina", "chuck", "rigid", "wafer", "陶瓷", "刚性"]):
+    if re.search(r"(\belectrostatic chuck\b|\bceramic chuck\b|\bwafer chuck\b|\balumina\b|\baln\b|陶瓷夹盘|静电吸盘)", low):
         return "rigid_dielectric_or_ceramic_chuck"
-    if any(k in low for k in ["interdigital", "flexible", "polyimide", "fpc", "comb", "tracked", "柔性", "叉指"]):
+    if re.search(r"(\binterdigital\b|\belectroadhes|\bpolyimide\b|\bfpc\b|\bcomb electrode\b|叉指电极|静电吸附)", low):
         return "flexible_film_interdigital_electrode"
-    if any(k in low for k in ["transformer", "attention", "neural", "pretrain", "llm", "graph"]):
-        return "deep_representation_or_neural_modeling"
-    if any(k in low for k in ["rule", "heuristic", "analytical", "finite element", "symbolic"]):
-        return "analytical_or_rule_based_modeling"
     return "general_prior_route"
+
+
+def parse_jats_xml_file(path: Path, rel_source: str) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """Parse JATS XML (`.xml` or `.xml.txt`) research article into a literature record."""
+    try:
+        raw = path.read_text(encoding="utf-8-sig", errors="replace")
+        root = ET.fromstring(raw)
+    except Exception as exc:
+        return (
+            [],
+            {
+                "gap_id": "",
+                "category": "corrupted_input_file",
+                "severity": "medium",
+                "source_file": rel_source,
+                "detail": f"Malformed XML in literature file '{rel_source}': {type(exc).__name__}: {exc}",
+            },
+        )
+
+    def _txt(elem: ET.Element | None) -> str:
+        return clean_whitespace("".join(elem.itertext())) if elem is not None else ""
+
+    title = _txt(root.find(".//article-title")) or path.stem
+    authors_list: list[str] = []
+    for contrib in root.findall(".//contrib[@contrib-type='author']"):
+        sn = _txt(contrib.find(".//surname"))
+        gn = _txt(contrib.find(".//given-names"))
+        if sn:
+            authors_list.append(f"{sn}, {gn}".strip(", "))
+    authors = " and ".join(authors_list)
+    year = _txt(root.find(".//pub-date/year")) or ""
+    venue = _txt(root.find(".//journal-title")) or _txt(root.find(".//publisher-name")) or ""
+    doi = ""
+    for aid in root.findall(".//article-id"):
+        if aid.attrib.get("pub-id-type") == "doi":
+            doi = _txt(aid)
+            break
+    abstract = _txt(root.find(".//abstract"))
+    body_paras = [_txt(p) for p in root.findall(".//body//p") if _txt(p)]
+    combined = " ".join([abstract] + body_paras[:8] + body_paras[-8:])
+    lims: list[str] = []
+    for sent in re.split(r"(?<=[.!?。；;])\s+", combined):
+        s = sent.strip()
+        if 30 <= len(s) <= 320 and LIMITATION_SENTENCE_RE.search(s) and s not in lims:
+            lims.append(s)
+            if len(lims) >= 5:
+                break
+    conds = list(dict.fromkeys(m.group(0) for m in METRIC_VALUE_RE.finditer(combined)))[:12]
+    cite_key = make_cite_key(authors, year, path.stem)
+    return (
+        [
+            {
+                "cite_key": cite_key,
+                "entry_type": "jats_xml_article",
+                "title": title,
+                "authors": authors,
+                "year": year,
+                "venue": venue,
+                "doi": doi,
+                "route_hint": infer_route_hint(f"{title} {abstract}"),
+                "problem_and_method": (abstract or " ".join(body_paras[:2]) or title)[:650],
+                "conditions_and_metrics": conds,
+                "explicit_limitations": lims,
+                "readable": True,
+                "source_file": rel_source,
+                "locator": f"JATS:{path.name}",
+            }
+        ],
+        None,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -619,7 +712,7 @@ def parse_pdf_reference(path: Path, rel_source: str, backend: str | None) -> tup
 # Structured Literature Cards (.json / .md / .csv)
 # ---------------------------------------------------------------------------
 
-def parse_literature_json(data: Any, rel_source: str) -> list[dict[str, Any]]:
+def parse_literature_json(data: Any, rel_source: str, allow_single_object: bool = True) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     items: list[Any] = []
     if isinstance(data, list):
@@ -629,7 +722,7 @@ def parse_literature_json(data: Any, rel_source: str) -> list[dict[str, Any]]:
             if isinstance(data.get(key), list):
                 items = data[key]
                 break
-        if not items and ("title" in data or "cite_key" in data):
+        if not items and allow_single_object and ("title" in data or "cite_key" in data):
             items = [data]
     for idx, item in enumerate(items, start=1):
         if not isinstance(item, dict):
@@ -790,10 +883,11 @@ def parse_own_markdown_or_tex(path: Path, rel_source: str) -> list[dict[str, Any
             continue
 
         cleaned = clean_whitespace(re.sub(r"^[\-\*\+]\s+|\d+\.\s+", "", stripped))
-        if len(cleaned) < 14:
+        is_pending = bool(PENDING_HEADING_RE.search(section_ctx) or PENDING_INLINE_RE.search(cleaned))
+        min_len = 6 if is_pending else 14
+        if len(cleaned) < min_len:
             continue
 
-        is_pending = bool(PENDING_HEADING_RE.search(section_ctx) or PENDING_INLINE_RE.search(cleaned))
         status = "planned_or_pending" if is_pending else "verified_fact"
         fig_tables = [m.group(1) for m in FIG_TABLE_RE.finditer(cleaned)]
         metrics = [m.group(0) for m in METRIC_VALUE_RE.finditer(cleaned)]
@@ -1073,14 +1167,19 @@ def discover_files(input_dirs: list[Path]) -> list[tuple[Path, str]]:
                 seen.add(resolved)
                 found.append((base, base.name))
             continue
+        base_resolved = base.resolve()
         for p in sorted(base.rglob("*")):
-            if not p.is_file():
+            if p.is_symlink() or not p.is_file():
                 continue
             if any(part in SKIP_DIRS for part in p.parts):
                 continue
-            if p.name.lower() in SKIP_FILENAMES or SAMPLE_OUTPUT_PATTERNS.search(p.name):
+            if p.name.lower() in SKIP_FILENAMES or SAMPLE_OUTPUT_PATTERNS.search(p.name) or NON_BUSINESS_META_RE.search(p.name):
                 continue
             resolved = p.resolve()
+            try:
+                resolved.relative_to(base_resolved)
+            except ValueError:
+                continue
             if resolved in seen:
                 continue
             seen.add(resolved)
@@ -1091,11 +1190,12 @@ def discover_files(input_dirs: list[Path]) -> list[tuple[Path, str]]:
 
 def classify_input_role(path: Path, rel_path: str) -> str:
     ext = path.suffix.lower()
-    if ext in {".bib", ".ris", ".pdf"}:
+    name_low = path.name.lower()
+    if ext in {".bib", ".ris", ".pdf", ".xml"} or name_low.endswith((".xml.txt", ".ris.txt")):
         return "literature"
     if ext in {".pptx", ".docx", ".xlsx", ".png", ".jpg", ".jpeg", ".zip", ".pyc"}:
         return "skip_binary"
-    if path.name.lower() == "case.json":
+    if name_low == "case.json":
         return "case_json"
     if LIT_NAME_PATTERNS.search(rel_path) and not OWN_NAME_PATTERNS.search(path.name):
         return "literature"
@@ -1104,6 +1204,90 @@ def classify_input_role(path: Path, rel_path: str) -> str:
     if ext in {".md", ".txt", ".json"}:
         return "own_work"
     return "skip_other"
+
+
+def render_catalog_summary_md(
+    catalog: dict[str, Any],
+    max_own: int = 40,
+    max_lit: int = 30,
+    max_gaps: int = 25,
+    max_chars: int = 18000,
+) -> str:
+    st = catalog.get("corpus_stats") or {}
+    figs_preview = list(st.get("own_figures_and_tables") or [])
+    figs_str = str(figs_preview[:25]) + (f" (+{len(figs_preview) - 25} more)" if len(figs_preview) > 25 else "")
+    lines = [
+        "# Research Material Catalog Summary (`OWN-xxx` vs `LIT-xxx`)",
+        "",
+        f"- **Verified Own-Work Facts**: `{st.get('own_verified_facts_count', 0)}` | **Excluded Planned/Pending**: `{st.get('own_pending_items_count', 0)}`",
+        f"- **Verified Own Figures/Tables**: `{figs_str}`",
+        f"- **Readable Literature**: `{st.get('literature_readable_count', 0)}/{st.get('literature_total_count', 0)}` (Years: `{st.get('year_range', [])}`)",
+        f"- **Material Gaps**: `{st.get('material_gaps_count', 0)}`",
+        "",
+    ]
+    sev_rank = {"high": 0, "medium": 1, "low": 2}
+    gaps = sorted(catalog.get("material_gaps") or [], key=lambda g: sev_rank.get(str(g.get("severity", "low")).lower(), 2))
+    high_gaps = [g for g in gaps if str(g.get("severity", "")).lower() == "high"]
+    if high_gaps:
+        lines.extend(["## 0. High-Severity Material Gaps (Priority Alerts)", ""])
+        for g in high_gaps[:10]:
+            lines.append(f"- **`{g['gap_id']}`** [HIGH · `{g.get('category')}`]: {str(g.get('detail', ''))[:260]}")
+        lines.append("")
+    lines.extend([
+        "## 1. Verified Own-Work Facts (SAFE to ground Contributions)",
+        "",
+    ])
+    verified = [f for f in catalog.get("own_work_facts", []) if f.get("status") == "verified_fact"]
+    pending = [f for f in catalog.get("own_work_facts", []) if f.get("status") != "verified_fact"]
+    if not verified:
+        lines.append("- *(None detected — do not claim unverified empirical contributions.)*")
+    for f in verified[:max_own]:
+        extras = []
+        if f.get("metrics_and_values"):
+            extras.append(f"metrics={f['metrics_and_values']}")
+        if f.get("figure_or_table_refs"):
+            extras.append(f"figs={f['figure_or_table_refs']}")
+        ext_str = f" | {'; '.join(extras)}" if extras else ""
+        lines.append(f"- **`{f['id']}`** (`{f['source_file']}:{f['locator']}`): {f['statement']}{ext_str}")
+    if len(verified) > max_own:
+        lines.append(f"- *... ({len(verified) - max_own} additional verified own-work facts omitted for context budget; see `material_catalog.json`)*")
+
+    if pending:
+        lines.extend(["", "## 2. Planned / Pending Own Items (STRICTLY EXCLUDE from Completed Contributions)", ""])
+        for f in pending[:20]:
+            lines.append(f"- **`{f['id']}` [PENDING]** (`{f['source_file']}:{f['locator']}`): {f['statement']}")
+        if len(pending) > 20:
+            lines.append(f"- *... ({len(pending) - 20} additional pending items omitted; see `material_catalog.json`)*")
+
+    lines.extend(["", "## 3. Readable Literature Corpus (`LIT-xxx`)", ""])
+    # Prioritize readable entries first so unreadable PDFs never crowd out readable literature
+    all_lits = sorted(catalog.get("literature_corpus", []), key=lambda x: (not x.get("readable", True), x.get("lit_id", "")))
+    for item in all_lits[:max_lit]:
+        flag = "" if item.get("readable", True) else " **[UNREADABLE - DO NOT CITE]**"
+        lines.append(
+            f"- **`{item['lit_id']}`** (`cite_key={item['cite_key']}`, `{item.get('year') or 'n.d.'}`, route=`{item.get('route_hint')}`){flag}: "
+            f"**{item.get('title')}** — {item.get('authors') or 'Unknown author'} ({item.get('venue') or 'Venue N/A'})"
+        )
+        if item.get("problem_and_method"):
+            lines.append(f"  - *Method/Findings*: {item['problem_and_method'][:260]}")
+        if item.get("conditions_and_metrics"):
+            lines.append(f"  - *Metrics*: `{item['conditions_and_metrics'][:8]}`")
+        if item.get("explicit_limitations"):
+            lines.append(f"  - *Limitations*: {'; '.join(item['explicit_limitations'][:2])}")
+    if len(all_lits) > max_lit:
+        lines.append(f"- *... ({len(all_lits) - max_lit} additional literature records omitted for context budget; see `material_catalog.json`)*")
+
+    if gaps:
+        lines.extend(["", "## 4. Material Gaps & Boundary Warnings", ""])
+        for g in gaps[:max_gaps]:
+            lines.append(f"- **`{g['gap_id']}`** [{g.get('severity', 'low').upper()} · `{g.get('category')}`]: {str(g.get('detail', ''))[:260]}")
+        if len(gaps) > max_gaps:
+            lines.append(f"- *... ({len(gaps) - max_gaps} additional lower-priority gaps omitted; see `material_catalog.json`)*")
+
+    text = "\n".join(lines) + "\n"
+    if len(text) > max_chars:
+        text = text[: max_chars - 120].rstrip() + "\n\n*(Summary truncated to context budget; inspect `material_catalog.json` by ID if needed.)*\n"
+    return text
 
 
 def main() -> int:
@@ -1133,6 +1317,11 @@ def main() -> int:
         required=True,
         help="Output JSON path for material_catalog.json.",
     )
+    parser.add_argument(
+        "--out-md",
+        default=None,
+        help="Optional concise Markdown summary path (material_catalog_summary.md).",
+    )
     args = parser.parse_args()
 
     pdf_backend = detect_pdf_backend()
@@ -1141,15 +1330,51 @@ def main() -> int:
     preset_gaps: list[dict[str, Any]] = []
     scanned_files: list[dict[str, str]] = []
 
+    def _has_symlink_ancestor(path: Path) -> bool:
+        return any(anc.is_symlink() for anc in [path] + list(path.parents))
+
+    def _accept_explicit_file(raw_path: str, role: str) -> None:
+        p = Path(raw_path)
+        if not p.exists():
+            preset_gaps.append(
+                {
+                    "gap_id": "",
+                    "category": "missing_explicit_input_file",
+                    "severity": "medium",
+                    "source_file": raw_path,
+                    "detail": f"Explicit --{role} path does not exist: '{raw_path}'.",
+                }
+            )
+            return
+        if _has_symlink_ancestor(p) or not p.is_file():
+            preset_gaps.append(
+                {
+                    "gap_id": "",
+                    "category": "rejected_unsafe_explicit_input",
+                    "severity": "medium",
+                    "source_file": raw_path,
+                    "detail": f"Rejected explicit --{role} path (symlink component or non-regular file): '{raw_path}'.",
+                }
+            )
+            return
+        if p.name.lower() in SKIP_FILENAMES or NON_BUSINESS_META_RE.search(p.name):
+            preset_gaps.append(
+                {
+                    "gap_id": "",
+                    "category": "rejected_meta_explicit_input",
+                    "severity": "low",
+                    "source_file": p.name,
+                    "detail": f"Skipped platform/meta file passed to --{role}: '{p.name}'.",
+                }
+            )
+            return
+        explicit_items.append((p, p.name, role))
+
     explicit_items: list[tuple[Path, str, str]] = []
     for f in args.own_file:
-        p = Path(f)
-        if p.exists():
-            explicit_items.append((p, p.name, "own_work"))
+        _accept_explicit_file(f, "own_work")
     for f in args.lit_file:
-        p = Path(f)
-        if p.exists():
-            explicit_items.append((p, p.name, "literature"))
+        _accept_explicit_file(f, "literature")
 
     discovered = discover_files([Path(d) for d in args.input_dir])
     explicit_resolved = {p.resolve() for p, _, _ in explicit_items}
@@ -1169,15 +1394,38 @@ def main() -> int:
         if role == "case_json":
             try:
                 cdata = json.loads(p.read_text(encoding="utf-8-sig", errors="replace"))
-            except json.JSONDecodeError:
+            except json.JSONDecodeError as exc:
+                preset_gaps.append(
+                    {
+                        "gap_id": "",
+                        "category": "corrupted_input_file",
+                        "severity": "medium",
+                        "source_file": rel,
+                        "detail": f"Malformed JSON in case file '{rel}': {exc}",
+                    }
+                )
                 continue
-            lit_entries_raw.extend(parse_literature_json(cdata, rel))
-            if isinstance(cdata.get("own_work"), (dict, list)):
-                for kp, val in _flatten_dict(cdata["own_work"], "own_work"):
+            if not isinstance(cdata, dict):
+                preset_gaps.append(
+                    {
+                        "gap_id": "",
+                        "category": "corrupted_input_file",
+                        "severity": "medium",
+                        "source_file": rel,
+                        "detail": f"Expected JSON object in case file '{rel}', got {type(cdata).__name__}.",
+                    }
+                )
+                continue
+            # Never treat top-level case.json metadata (e.g., case title) as a literature paper!
+            lit_entries_raw.extend(parse_literature_json(cdata, rel, allow_single_object=False))
+            # Only ingest explicitly declared structured `own_facts` in case.json to prevent task/rubric spec contamination
+            if isinstance(cdata.get("own_facts"), (dict, list)):
+                for kp, val in _flatten_dict(cdata["own_facts"], "own_facts"):
+                    is_pend = bool(PENDING_INLINE_RE.search(f"{kp} {val}"))
                     own_facts_raw.append(
                         {
-                            "status": "verified_fact",
-                            "category": classify_own_fact_category(str(val), kp),
+                            "status": "planned_or_pending" if is_pend else "verified_fact",
+                            "category": "planned_future_or_pending_work" if is_pend else classify_own_fact_category(str(val), kp),
                             "section": "case.json",
                             "statement": clean_whitespace(f"{kp}: {val}")[:420],
                             "metrics_and_values": [m.group(0) for m in METRIC_VALUE_RE.finditer(str(val))][:8],
@@ -1189,10 +1437,16 @@ def main() -> int:
             continue
 
         if role == "literature":
+            name_low = p.name.lower()
             if ext == ".bib":
                 lit_entries_raw.extend(parse_bibtex_file(p, rel))
-            elif ext == ".ris":
+            elif ext == ".ris" or name_low.endswith(".ris.txt"):
                 lit_entries_raw.extend(parse_ris_file(p, rel))
+            elif ext == ".xml" or name_low.endswith(".xml.txt"):
+                xml_entries, xml_gap = parse_jats_xml_file(p, rel)
+                lit_entries_raw.extend(xml_entries)
+                if xml_gap is not None:
+                    preset_gaps.append(xml_gap)
             elif ext == ".pdf":
                 entry, gap = parse_pdf_reference(p, rel, pdf_backend)
                 lit_entries_raw.append(entry)
@@ -1277,11 +1531,19 @@ def main() -> int:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(catalog, ensure_ascii=False, indent=2), encoding="utf-8")
 
+    out_md_posix = None
+    if args.out_md:
+        out_md_p = Path(args.out_md)
+        out_md_p.parent.mkdir(parents=True, exist_ok=True)
+        out_md_p.write_text(render_catalog_summary_md(catalog), encoding="utf-8")
+        out_md_posix = out_md_p.as_posix()
+
     print(
         json.dumps(
             {
                 "status": "cataloged",
                 "out": out_path.as_posix(),
+                "out_md": out_md_posix,
                 "pdf_backend": pdf_backend,
                 "own_verified_facts": len(own_verified),
                 "own_pending_items": len(own_pending),

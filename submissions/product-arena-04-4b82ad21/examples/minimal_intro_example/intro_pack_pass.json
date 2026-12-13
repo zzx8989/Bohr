@@ -1,0 +1,105 @@
+{
+  "language": "en",
+  "output_format": "both",
+  "citation_style": "numeric",
+  "title": "Introduction and Related Work: Bipolar Interdigital Electroadhesive Footpads",
+  "background_paragraphs": [
+    "Vertical wall-climbing robots deployed on smooth glass and architectural substrates require silent, low-power clamping with rapid cyclic detachment. Electroadhesion meets the quiet low-power requirement by generating electrostatic normal clamping across a dielectric interface [LIT-001, LIT-002], yet conventional DC-driven pads accumulate trapped interfacial charges that delay release and restrict stepping cadence [LIT-001, LIT-004].",
+    "Simultaneously, environmental humidity above 75% RH and surface roughness or dust strongly degrade electrostatic shear stress across rigid and compliant pad architectures [LIT-004, LIT-005]. Achieving high shear clamping pressure together with sub-second detachment in a thin, repeatable footpad therefore remains a central engineering constraint."
+  ],
+  "comparison_axes": [
+    "Actuation & Excitation",
+    "Detachment Speed",
+    "Substrate & Environmental Regime"
+  ],
+  "taxonomy_groups": [
+    {
+      "group_id": "ROUTE-1",
+      "group_name": "Rigid-Flex Polyimide Interdigital Electroadhesion",
+      "comparison_dimensions": [
+        "Actuation & Excitation",
+        "Detachment Speed",
+        "Substrate & Environmental Regime"
+      ],
+      "lit_ids": ["LIT-001", "LIT-002", "LIT-004"],
+      "dimension_cells": {
+        "Actuation & Excitation": "DC high voltage (~3 kV) on flexible interdigital polyimide electrodes",
+        "Detachment Speed": "Slow passive charge decay",
+        "Substrate & Environmental Regime": "Dry concrete, glass, acrylic; degrades sharply above 75% RH"
+      },
+      "shared_limitations": "DC excitation causes residual charge retention and slow release, while >75% RH degrades shear stress.",
+      "synthesis_paragraph": "Flexible interdigital pads energized by DC high voltage established controllable climbing on concrete and glass [LIT-001, LIT-002]. However, compared with active switching approaches, DC-excited pads suffer from residual interfacial charge decay that slows cyclic detachment [LIT-001, LIT-002]; moreover, systematic reviews confirm that humidity above 75% RH degrades shear performance across both rigid and flexible electrode layouts [LIT-004]."
+    },
+    {
+      "group_id": "ROUTE-2",
+      "group_name": "Soft Dielectric-Elastomer and Bipolar Pulsed Electroadhesion",
+      "comparison_dimensions": [
+        "Actuation & Excitation",
+        "Detachment Speed",
+        "Substrate & Environmental Regime"
+      ],
+      "lit_ids": ["LIT-003", "LIT-006"],
+      "dimension_cells": {
+        "Actuation & Excitation": "Soft DEA body with electroadhesive feet or bipolar square-wave excitation",
+        "Detachment Speed": "Faster charge neutralization via bipolar pulsing",
+        "Substrate & Environmental Regime": "Smooth acrylic/wood/glass; lacks 50 um polyimide pad benchmark"
+      },
+      "shared_limitations": "Soft tethered actuators rely on external high-voltage harnesses, and bipolar pulse studies have not yet characterized integrated 50 um copper-polyimide interdigital pads.",
+      "synthesis_paragraph": "In contrast to rigid-flex tracked platforms, soft dielectric-elastomer climbers improve body compliance on smooth acrylic and wood while still requiring a high-voltage tether [LIT-003]. Meanwhile, bipolar square-wave excitation reduces charge trapping relative to DC driving on glass [LIT-006], whereas integrated characterization on thin 50 um copper-polyimide interdigital footpads has not been reported in these studies."
+    },
+    {
+      "group_id": "ROUTE-3",
+      "group_name": "Bio-Inspired Microstructured Dry Adhesives",
+      "comparison_dimensions": [
+        "Actuation & Excitation",
+        "Detachment Speed",
+        "Substrate & Environmental Regime"
+      ],
+      "lit_ids": ["LIT-005"],
+      "dimension_cells": {
+        "Actuation & Excitation": "Passive gecko-inspired micro-fibrillar dry contact",
+        "Detachment Speed": "Mechanical peeling without electrical control",
+        "Substrate & Environmental Regime": "Smooth clean surfaces; rapid preload loss on rough/dusty walls"
+      },
+      "shared_limitations": "Pure fibrillar dry adhesives lose preload rapidly on rough or dusty vertical substrates without electrostatic assist.",
+      "synthesis_paragraph": "Unlike electrostatic clamping, bio-inspired microstructured dry adhesives avoid high-voltage hardware altogether [LIT-005]. Nevertheless, compared with electroadhesive routes, passive gecko fibrillar pads lose preload rapidly on rough or dusty vertical surfaces and lack electrically switchable release [LIT-005]."
+    }
+  ],
+  "comparison_takeaway": "Synthesizing across all three routes reveals a structural trade-off: DC flexible interdigital pads offer practical thin-film form factors but suffer from slow charge-decay detachment [LIT-001, LIT-002], whereas bipolar pulsing mitigates charge trapping but remains uncharacterized on thin 50 um copper-polyimide footpads [LIT-006], and passive dry adhesives degrade rapidly under dust and roughness [LIT-005].",
+  "research_gaps": [
+    {
+      "gap_id": "GAP-01",
+      "statement": "Simultaneous high shear adhesion and rapid bipolar release on thin 50 um copper-polyimide interdigital footpads remains unverified.",
+      "derived_from_lit_ids": ["LIT-001", "LIT-002", "LIT-006"],
+      "is_author_judgment": false,
+      "addressed_by_own_ids": ["OWN-001", "OWN-002"],
+      "derivation_prose": "Existing DC-driven interdigital footpads retain residual charges that prolong detachment [LIT-001, LIT-002], while prior bipolar square-wave excitation studies [LIT-006] have not characterized integrated 50 um copper-polyimide interdigital footpads. Bridging this gap requires fabricating a thin interdigital footpad and directly quantifying both shear adhesion pressure and release latency under bipolar excitation."
+    },
+    {
+      "gap_id": "GAP-02",
+      "statement": "Environmental humidity (>75% RH) and surface contamination impose explicit operating boundaries across prior routes.",
+      "derived_from_lit_ids": ["LIT-004", "LIT-005"],
+      "is_author_judgment": false,
+      "addressed_by_own_ids": ["OWN-002"],
+      "derivation_prose": "Because humidity above 75% RH degrades electrostatic shear stress [LIT-004] and dust degrades passive dry adhesives [LIT-005], reproducible benchmarking requires reporting shear clamping and release metrics under explicitly controlled substrate and humidity conditions (40% RH on dry glass)."
+    }
+  ],
+  "contributions": [
+    {
+      "contrib_id": "C1",
+      "claim": "We fabricate a bipolar copper-polyimide interdigital electroadhesive footpad with 1.2 mm electrode width and 50 um thickness.",
+      "grounded_own_ids": ["OWN-001"],
+      "figure_or_table_refs": [],
+      "scope_boundary": "Single-layer 50 um polyimide interdigital electrode architecture"
+    },
+    {
+      "contrib_id": "C2",
+      "claim": "We empirically demonstrate 15.8 kPa shear adhesion pressure and 0.18 s detachment release time under 3.2 kV, 5 Hz bipolar excitation on dry glass at 40% RH, as detailed in Table 1 and Fig. 2.",
+      "grounded_own_ids": ["OWN-002"],
+      "figure_or_table_refs": ["Table 1", "Fig. 2"],
+      "scope_boundary": "Tested on dry glass at 40% RH"
+    }
+  ],
+  "planned_or_boundaries_note": "Scope boundaries and excluded planned work: all quantitative performance claims are bounded to dry glass at 40% RH under 3.2 kV, 5 Hz bipolar excitation. Six-month outdoor UV aging durability evaluation remains planned future work (not yet executed) and is explicitly excluded from our completed contributions.",
+  "paper_organization": "The remainder of this paper details footpad fabrication, bipolar drive characterization, and dry-glass shear and release evaluation."
+}
