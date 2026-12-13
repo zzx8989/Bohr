@@ -25,15 +25,15 @@ description: >-
 - **Python 环境**：Python 3.9+（**全部脚本仅使用 Python 标准库**，零第三方依赖）。
 - **路径与防空转铁律**：
   1. 设 `<SKILL_DIR>` 为本 `SKILL.md` 所在的真实目录（可能位于 `/skills/weekly-skill`、`/app/submission` 或 `.dsh/skills/academic-language-polisher`）。
-  2. **禁止通读 `.py` 源码实现**——本文件已内联全部命令行、稀疏 `edit_pack.json` 结构与合法枚举值，直接运行脚本即可节省 60%+ 轮次与 Token。
-  3. **通过即停机**：当步骤 3 返回 `exit_code == 0`、`error_count == 0` 且 `/app/output/result.json` 已落盘后，**立即结束执行并输出简明中文/英文交付总结**，严禁再写临时复核脚本或重复重读已生成产物。
+  2. **禁止通读 `.py` 源码实现**——本文件已内联全部命令行、稀疏 `edit_pack.json` 结构与合法枚举值，直接运行脚本即可节省 60%+ 轮次与 Token。若脚本在 stderr 返回结构化 JSON 报错（如 `INVALID_INPUT_JSON`、`UNKNOWN_SENTENCE_IDS_IN_EDIT_PACK`、`OUTPUT_PATH_COLLISION`），直接按报错字段修正参数或 `/app/work/edit_pack.json`，切勿去读脚本源码。
+  3. **通过即停机**：当步骤 3 返回 `exit_code == 0`、`error_count == 0`、`contract_valid == true` 且 `/app/output/result.json` 已落盘后，**立即结束执行并输出简明中文/英文交付总结**，严禁再写临时复核脚本或重复重读已生成产物。
 
 ## 3. 标准执行流程（Fast 3-Step Sparse Pack Workflow）
 
 > **预算保护策略（64 请求 / 900 秒限制）**：无需手写完整的 `polish_ledger.json`！只需编写极简稀疏补丁 `/app/work/edit_pack.json`（只列入**需要修改或需作者确认**的句子，未列入的句子由 `apply_polish_pack.py` 自动保持字节级 `unchanged`）。若稿件超长（`> 80` 句），可按章节分批追加进 `edit_pack.json` 并尽早执行步骤 3 落盘全部产物。
 
 ### 步骤 1：预扫描冻结锚点并生成精简审校视图
-读取 `/input/case.json` 与 `/input/task.md`（若 `/input/` 下存在术语表如 `glossary.json` 一并记下路径），直接运行：
+读取 `/input/case.json` 与 `/input/task.md`（若 `/input/` 下存在术语表如 `glossary.json` 一并记下路径），定位**真实待润色手稿文件**（禁止把 `task.md`/`case.json`/`SKILL.md` 当手稿传给 `--input`；若核实为真实手稿却被 `META_CONTENT_BLOCKED` 误拦，可加 `--allow-meta-file` 重跑；若题面把手稿正文内嵌在 `case.json` 字段而非独立文件，先提取保存为 `/app/work/source_manuscript.md`），直接运行：
 ```bash
 python -B "<SKILL_DIR>/scripts/pre_scan_manuscript.py" \
   --input /input/<manuscript> \
@@ -80,8 +80,8 @@ python -B "<SKILL_DIR>/scripts/pre_scan_manuscript.py" \
   - `chinglish_idiomaticity`（消除中式直译腔、重排主语与信息重心）
   - `punctuation_formatting`（标点、全半角、异常 `\u00a0` 空格与格式细节修正）
 - **最小编辑与保真红线**：
-  1. **硬事实零损毁、零编造**：原句中 `numbers_and_units`、`$...$` 公式、`[1]`/`\cite{...}` 引用与 `Fig.`/`\ref{...}` 图表指向必须 100% 守恒，且严禁新增原句中不存在的新数值或新引用。
-  2. **限定强度守恒**：严禁删去 `may/might/could/suggest/preliminary/可能/初步表明` 等弱限定词，严禁将条件/相关结论升级为 `prove/guarantee/彻底消除`，严禁删改否定词。
+  1. **硬事实零损毁、零编造**：原句中 `numbers_and_units`、`$...$` 公式、`[1]`/`\cite{...}` 引用与 `Fig.`/`\ref{...}` 图表指向必须 100% 守恒，且严禁新增原句中不存在的新数值、新公式或新引用，严禁将非空原句清空为空串。
+  2. **限定强度与极性守恒**：严禁删去 `may/might/could/suggest/preliminary/可能/初步表明` 等弱限定词，严禁将条件/相关结论升级为 `prove/guarantee/彻底消除`，严禁删去或擅自新增否定词导致极性反转。
   3. **最小编辑率约束**：能局部微调绝不整句重写（脚本自动计算词级 `edit_ratio` 与 `inline_diff`，非中式英语重构且编辑率 `> 68%` 会触发 `EXCESSIVE_REWRITE_RISK` 提示）。
   4. **遇事实模糊或逻辑矛盾**：不擅自替作者猜改，设 `"requires_author_confirmation": true` 并填写 `author_confirmation_note`。
 
@@ -96,10 +96,11 @@ python -B "<SKILL_DIR>/scripts/apply_polish_pack.py" \
   --case-json /input/case.json \
   --strict
 ```
-（若输入含外部术语表，加 `--glossary /input/<glossary.json>`；若 `task.md` 要求特定稿件输出路径，加 `--out-manuscript /app/output/<custom_name>`。）
+（若输入含外部术语表，加 `--glossary /input/<glossary.json>`；若 `task.md` 要求特定稿件输出路径，加 `--out-manuscript /app/output/<custom_name>`；若 `case.json` 包含非预设的自定义必填 `output_contract` 字段，可传 `--overrides-json /app/work/contract_overrides.json` 显式补齐。）
 
-- 若 stdout 返回 `"error_count": 0` 且退出码为 `0`：**立即停机**，向用户汇报产出路径、修改句数、改前/改后问题消除统计与关键确认项。
-- 若存在阻断性错误（`blocking_errors` 直接打印在 stdout 中，如 `CLAIM_INFLATION_L1_TO_L3`、`QUALIFIER_DROPPED`、`DROPPED_OR_ALTERED_*`、`FABRICATED_*`、`TERMINOLOGY_DRIFT`、`NEGATION_DROPPED`），仅修订 `/app/work/edit_pack.json` 中对应句子并重跑步骤 3 至 `exit 0` 后立即停机。
+- 若 stdout 返回 `"error_count": 0`、`"contract_valid": true` 且退出码为 `0`：**立即停机**，向用户汇报产出路径、修改句数、改前/改后问题消除统计与关键确认项。
+- 若存在阻断性审计错误（`blocking_errors` 直接打印在 stdout 中，如 `CLAIM_INFLATION_L1_TO_L3`、`QUALIFIER_DROPPED`、`CLAUSE_HEDGING_SCOPE_SHIFT`、`CLAUSE_NEGATION_SCOPE_SHIFT`、`DROPPED_OR_ALTERED_*`、`FABRICATED_*`、`TERMINOLOGY_DRIFT`、`NEGATION_DROPPED`、`NEGATION_ADDED`、`EMPTY_POLISHED_SENTENCE`），仅修订 `/app/work/edit_pack.json` 中对应句子并重跑步骤 3 至 `exit 0` 后立即停机。
+- 若 `error_count == 0` 但 `contract_valid == false`（查看 stdout 中的 `unmapped_required` / `invalid_fields`）：**切勿反复修改 `edit_pack.json`**；对非不可变键（不可变键包含 `case_id`、`status`、`audit_summary`、`contract_valid`、`unmapped_required`、`invalid_fields` 以及证据核心键 `artifacts`、`fact_source_mapping`、`version_and_boundaries`、`change_records`、`author_confirmations`、`uncertainty`）可编写 `/app/work/contract_overrides.json` 并带 `--overrides-json` 重跑步骤 3（最多重试 2 次；若因材料缺失或不可变键契约冲突仍无法满足，保留诚实的 `status: "partial"` 并立即停机汇报缺口）。
 
 ## 4. 产出清单（`/app/output/`）
 

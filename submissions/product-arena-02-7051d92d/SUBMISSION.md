@@ -40,6 +40,7 @@
 
 | 验证样本 | 测试内容 | 实测结果 |
 |---|---|---|
-| **LaTeX 最小稀疏润色示例**（`examples/minimal_polish_example/draft_paper.tex`） | 经 `apply_polish_pack.py --finalize-dir --strict` 修正语法、宣传用词与 `electro-adhesion` 漂移 | `0` errors / `0` warnings；平均编辑率 `12.7%`；风格告警 `5 → 0`，漂移簇 `1 → 0`，硬事实锚点 `100.0%` 守恒，`honest_status="completed"` |
-| **断言升级与防编造反例测试**（`trap_pack.json`） | 故意删除 `may` 升级为 `proves`、篡改 `3.0 kV → 3.5 kV`、编造 `98.5%` 与 `\cite{fake2025}`、混用 `electro-adhesion` 并删去 `do not` | `--strict` 精准拦截全部 `6` 类阻断错误（`CLAIM_INFLATION_L1_TO_L3`、`DROPPED_OR_ALTERED_NUMBERS_AND_UNITS`、`FABRICATED_MEASURED_NUMBER`、`FABRICATED_CITATIONS`、`TERMINOLOGY_DRIFT`、`NEGATION_DROPPED`） |
+| **LaTeX 最小稀疏润色示例**（`examples/minimal_polish_example/draft_paper.tex` + `edit_pack_pass.json`） | 经 `apply_polish_pack.py --finalize-dir --strict` 修正语法、宣传用词与 `electro-adhesion` 漂移 | `0` errors / `0` warnings；平均编辑率 `12.7%`；风格告警 `5 → 0`，漂移簇 `1 → 0`，硬事实锚点 `100.0%`（`6/6`）守恒，`contract_valid=true`，`honest_status="completed"` |
+| **断言升级与防编造反例测试**（`examples/minimal_polish_example/edit_pack_trap.json`） | 故意删除 `may` 升级为 `proves`、篡改 `3.0 kV → 3.5 kV`、编造 `98.5%` 与 `\cite{fake2025}`、混用 `electro-adhesion` 并删去 `do not` | `--strict` 精准拦截全部 `6` 类阻断错误（`CLAIM_INFLATION_L1_TO_L3`、`DROPPED_OR_ALTERED_NUMBERS_AND_UNITS`、`FABRICATED_MEASURED_NUMBER`、`FABRICATED_CITATIONS`、`TERMINOLOGY_DRIFT`、`NEGATION_DROPPED`） |
+| **对抗边界与契约回归套件**（`python -B scripts/self_test.py`） | 覆盖 `T01–T24`（空稿/清空句拦截、反向极性翻转与公式编造、共享主语并列谓词/定语从句迁移/等义重排/同义改写的谓词-论元配对守恒、未改句人工确认项保留、`output_contract` 自指诊断/布尔 schema/组合 schema `anyOf/oneOf` 与全数组终验、`status` 降级单向锁与唯一真值、同目录排他临时文件原子发布与中途回滚、预扫描全部输出互斥与精确 frontmatter 护栏、同句缩写先用后定义与大小写漂移、Windows CRLF+CJK+公式字节级无损往返、正反例全字段 parity 与产物路径磁盘存在性） | **`24/24` 全通过**（零工作区污染、零 `__pycache__` 残留） |
 | **真实 SRTP 立项技术底稿**（`../srtp_pad/antigravity.md`，`grant_proposal` 语域） | 全文 `47` 句预扫描与 0 改动稀疏包字节级无损复现验证 | 冻结并 `94/94`（`100.0%`）守恒全部数值/公式/引用锚点，未改句子与原稿 100% 字节一致 |

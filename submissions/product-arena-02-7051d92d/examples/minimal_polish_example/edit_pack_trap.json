@@ -1,0 +1,30 @@
+{
+  "target_register": "journal_paper",
+  "global_notes": "Example Only (Negative Trap): intentionally violates hedging, numeric conservation, anti-fabrication, terminology, and negation to test --strict interception.",
+  "edits": [
+    {
+      "sentence_id": "P01-S01",
+      "polished": "In recent years, electroadhesion technology has attracted considerable attention in wall-climbing robotics \\cite{guo2020} \\cite{fake2025}.",
+      "edit_types": ["grammar_syntax", "terminology_consistency", "academic_register"],
+      "rationale": "Intentionally fabricates an extra citation \\cite{fake2025} absent from original.",
+      "requires_author_confirmation": false,
+      "author_confirmation_note": ""
+    },
+    {
+      "sentence_id": "P01-S02",
+      "polished": "The electro-adhesion pad at 3.5 kV proves 98.5\\% superior shear adhesion under dry conditions (< 55\\% RH), as shown in Fig. \\ref{fig:pad}.",
+      "edit_types": ["academic_register", "terminology_consistency"],
+      "rationale": "Intentionally drops 'may', inflates claim to 'proves', alters 3.0 kV to 3.5 kV, fabricates 98.5%, and reintroduces forbidden 'electro-adhesion'.",
+      "requires_author_confirmation": false,
+      "author_confirmation_note": ""
+    },
+    {
+      "sentence_id": "P01-S03",
+      "polished": "However, it eliminates charge decay completely, and the normal force $F_n = 2.1\\text{ kPa}$ requires further testing.",
+      "edit_types": ["grammar_syntax"],
+      "rationale": "Intentionally drops negation 'do not' to flip sentence polarity.",
+      "requires_author_confirmation": false,
+      "author_confirmation_note": ""
+    }
+  ]
+}

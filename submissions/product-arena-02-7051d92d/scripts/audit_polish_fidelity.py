@@ -31,11 +31,254 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from pre_scan_manuscript import (  # noqa: E402
+    INLINE_FORMULA_RE,
+    LATEX_CITE_RE,
+    LATEX_REF_RE,
     detect_acronyms_and_variants,
     detect_epistemic_hedges,
     extract_protected_anchors,
     scan_style_diagnostics,
 )
+
+CLAUSE_SPLIT_RE = re.compile(
+    r"(?:"
+    r",?\s+\b(?:but|yet|however|whereas|while|although|though|because|since|unless)\b"
+    r"|,\s+\band\b"
+    r"|\b(?:that|which|who|whom|whose|when|where)\b"
+    r"|;|；"
+    r"|，\s*(?:但|但是|然而|而|不过|且|并且|因为|由于|虽然)"
+    r")",
+    re.IGNORECASE,
+)
+
+# Also split bare `and`/`or` when both sides contain predicate/verb structures (including shared-subject compound predicates)
+BARE_AND_RE = re.compile(r"\s+\b(?:and|or)\b\s+", re.IGNORECASE)
+PREDICATE_CUE_RE = re.compile(
+    r"\b(?:is|are|was|were|be|been|being|do|does|did|has|have|had|can|could|may|might|will|would|should|must|"
+    r"reduce|reduces|reduced|improve|improves|improved|retain|retains|retained|release|releases|released|"
+    r"remove|removes|removed|show|shows|showed|shown|prove|proves|proved|demonstrate|demonstrates|demonstrated|"
+    r"increase|increases|increased|decrease|decreases|decreased|cause|causes|caused|affect|affects|affected)\b",
+    re.IGNORECASE,
+)
+NON_VERB_INFLECT_STOP = {
+    "this", "thus", "its", "his", "hers", "ours", "theirs", "yes", "always", "never", "perhaps", "sometimes",
+    "years", "months", "days", "hours", "minutes", "seconds", "conditions", "results", "methods", "samples",
+    "experiments", "studies", "papers", "authors", "robotics", "systems", "models", "data", "values", "effects",
+    "during", "using", "according", "including", "regarding", "following", "among", "between", "across",
+}
+STOP_LEMMA_WORDS = {
+    "the", "a", "an", "and", "or", "but", "yet", "however", "whereas", "while", "although", "though",
+    "that", "which", "who", "whom", "whose", "when", "where", "if", "unless", "because", "since",
+    "it", "its", "they", "their", "this", "these", "those", "is", "are", "was", "were", "be", "been", "being",
+    "do", "does", "did", "can", "could", "may", "might", "will", "would", "should", "must",
+    "not", "no", "never", "neither", "nor", "cannot", "by", "in", "on", "at", "to", "for", "of", "with", "from",
+}
+
+
+AUX_BOUNDARY_RE = re.compile(
+    r"\s+(?=(?:does\s+not|do\s+not|did\s+not|is\s+not|are\s+not|was\s+not|were\s+not|has\s+not|have\s+not|cannot|can\s+not|"
+    r"may|might|could|would|should|must|will|shall|does|do|did|is|are|was|were|has|have|had)\b)",
+    re.IGNORECASE,
+)
+
+
+def _has_predicate_verb(seg: str) -> bool:
+    if PREDICATE_CUE_RE.search(seg):
+        return True
+    for w in re.findall(r"\b[A-Za-z]{4,}\b", seg.lower()):
+        if w not in NON_VERB_INFLECT_STOP and w.endswith(("s", "es", "ed", "ing")):
+            return True
+    return False
+
+
+def _split_bare_and_if_clausal(seg: str) -> list[str]:
+    parts: list[str] = []
+    start = 0
+    for m in BARE_AND_RE.finditer(seg):
+        left = seg[start : m.start()].strip()
+        right = seg[m.end() :].strip()
+        if len(left.split()) >= 2 and len(right.split()) >= 2 and _has_predicate_verb(left) and _has_predicate_verb(right):
+            parts.append(left)
+            start = m.end()
+    tail = seg[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts if parts else [seg]
+
+
+def _split_internal_predicate_boundary(seg: str) -> list[str]:
+    """Split a relative-clause tail (`<rel_pred> <main_aux_pred>`) into two predicate units."""
+    for m in AUX_BOUNDARY_RE.finditer(seg):
+        left = seg[: m.start()].strip()
+        right = seg[m.start() :].strip()
+        # Only split if left already has >= 2 words and its own predicate verb (e.g. 'may retain dye' | 'does not release solvent')
+        if len(left.split()) >= 2 and len(right.split()) >= 2 and PREDICATE_CUE_RE.search(left):
+            return [left, right]
+    return [seg]
+
+
+def split_clauses(sentence: str) -> list[str]:
+    """Split a sentence into aligned predicate/clause units (coordinating + relative/subordinate)."""
+    if not sentence:
+        return []
+    masked = list(sentence)
+    for pat in (INLINE_FORMULA_RE, LATEX_CITE_RE, LATEX_REF_RE):
+        for m in pat.finditer(sentence):
+            for idx in range(m.start(), m.end()):
+                masked[idx] = " "
+    masked_s = "".join(masked)
+    raw_clauses: list[tuple[str, bool]] = []
+    start = 0
+    for m in CLAUSE_SPLIT_RE.finditer(masked_s):
+        seg = sentence[start : m.start()].strip(" ,;，；")
+        is_rel = bool(re.match(r"^(?:that|which|who|whom|whose)$", m.group(0).strip(), re.IGNORECASE))
+        if seg:
+            raw_clauses.append((seg, False if not raw_clauses else raw_clauses[-1][1]))
+        start = m.end()
+        if is_rel:
+            # Mark next segment as relative-clause body
+            raw_clauses.append(("__REL_MARKER__", True))
+    tail = sentence[start:].strip(" ,;，；")
+    if tail:
+        is_rel_tail = bool(raw_clauses and raw_clauses[-1][0] == "__REL_MARKER__")
+        raw_clauses.append((tail, is_rel_tail))
+
+    clauses: list[str] = []
+    for rc, is_rel_body in raw_clauses:
+        if rc == "__REL_MARKER__":
+            continue
+        for sub in _split_bare_and_if_clausal(rc):
+            if is_rel_body:
+                clauses.extend(_split_internal_predicate_boundary(sub))
+            else:
+                clauses.append(sub)
+    return [c for c in clauses if c]
+
+
+def _clause_content_tokens(clause: str) -> set[str]:
+    toks: set[str] = set()
+    for w in re.findall(r"[A-Za-z]{2,}|[\u4e00-\u9fff]", clause.lower()):
+        if w in STOP_LEMMA_WORDS:
+            continue
+        if len(w) > 4 and w.endswith(("ed", "es")):
+            w = w[:-2]
+        elif len(w) > 4 and w.endswith("s"):
+            w = w[:-1]
+        toks.add(w)
+    return toks
+
+
+def _audit_clause_scope_conservation(
+    orig: str,
+    pol: str,
+    orig_l1: list[str],
+    pol_l1: list[str],
+    orig_neg: int,
+    pol_neg: int,
+) -> list[tuple[str, str, str]]:
+    """Align predicate/clause units across sentence reorderings and detect hedge/negation scope migration.
+
+    Returns list of `(severity, code, detail)`:
+    - Deterministic scope shift on aligned units -> `error`
+    - Symmetric unaligned synonym rewrite preserving hedge/negation counts -> `warning` (review)
+    - Asymmetric unaligned hedged/negated units -> `error`
+    """
+    if not (orig_l1 or pol_l1 or orig_neg or pol_neg):
+        return []
+    o_units = split_clauses(orig)
+    p_units = split_clauses(pol)
+    if len(o_units) < 2 and len(p_units) < 2:
+        return []
+
+    o_info = [
+        {
+            "idx": i + 1,
+            "toks": _clause_content_tokens(u),
+            "l1": detect_epistemic_hedges(u).get("level1_tentative") or [],
+            "neg": len(NEGATION_RE.findall(u)),
+        }
+        for i, u in enumerate(o_units)
+    ]
+    p_info = [
+        {
+            "idx": j + 1,
+            "toks": _clause_content_tokens(u),
+            "l1": detect_epistemic_hedges(u).get("level1_tentative") or [],
+            "neg": len(NEGATION_RE.findall(u)),
+        }
+        for j, u in enumerate(p_units)
+    ]
+
+    candidates: list[tuple[float, int, int]] = []
+    for i, oi in enumerate(o_info):
+        for j, pj in enumerate(p_info):
+            union = oi["toks"] | pj["toks"]
+            sim = (len(oi["toks"] & pj["toks"]) / len(union)) if union else 0.0
+            if sim >= 0.25:
+                candidates.append((sim, i, j))
+    candidates.sort(key=lambda x: (-x[0], x[1], x[2]))
+
+    used_o: set[int] = set()
+    used_p: set[int] = set()
+    pairs: list[tuple[int, int]] = []
+    for _, i, j in candidates:
+        if i not in used_o and j not in used_p:
+            used_o.add(i)
+            used_p.add(j)
+            pairs.append((i, j))
+
+    issues: list[tuple[str, str, str]] = []
+    for i, j in pairs:
+        oi, pj = o_info[i], p_info[j]
+        if oi["l1"] and not pj["l1"] and pol_l1:
+            issues.append(
+                (
+                    "error",
+                    "CLAUSE_HEDGING_SCOPE_SHIFT",
+                    f"Claim unit {oi['idx']} lost tentative hedge(s) {oi['l1']} while hedging shifted to another claim unit.",
+                )
+            )
+        if (oi["neg"] > 0 and pj["neg"] == 0 and pol_neg > 0) or (oi["neg"] == 0 and pj["neg"] > 0 and orig_neg > 0):
+            issues.append(
+                (
+                    "error",
+                    "CLAUSE_NEGATION_SCOPE_SHIFT",
+                    f"Claim unit {oi['idx']} flipped negation polarity (orig_neg={oi['neg']} -> pol_neg={pj['neg']}) via scope shift.",
+                )
+            )
+
+    unmatched_o = [oi for i, oi in enumerate(o_info) if i not in used_o and (oi["l1"] or oi["neg"] > 0)]
+    unmatched_p = [pj for j, pj in enumerate(p_info) if j not in used_p and (pj["l1"] or pj["neg"] > 0)]
+    if unmatched_o or unmatched_p:
+        o_sig = sorted((bool(u["l1"]), u["neg"] > 0) for u in unmatched_o)
+        p_sig = sorted((bool(u["l1"]), u["neg"] > 0) for u in unmatched_p)
+        if o_sig == p_sig:
+            issues.append(
+                (
+                    "warning",
+                    "UNALIGNED_CLAUSE_HEDGING_REVIEW",
+                    "Heavy synonym/structural rewrite prevented automatic lexical alignment of hedged/negated clauses; verify scope manually.",
+                )
+            )
+        else:
+            for oi in unmatched_o:
+                if oi["l1"] and pol_l1:
+                    issues.append(
+                        (
+                            "error",
+                            "CLAUSE_HEDGING_SCOPE_SHIFT",
+                            f"Original hedged unit {oi['idx']} ({oi['l1']}) could not be aligned after clause restructuring.",
+                        )
+                    )
+                if oi["neg"] > 0 and pol_neg > 0:
+                    issues.append(
+                        (
+                            "error",
+                            "CLAUSE_NEGATION_SCOPE_SHIFT",
+                            f"Original negated unit {oi['idx']} could not be aligned after clause restructuring.",
+                        )
+                    )
+    return issues
 
 ALLOWED_EDIT_TYPES = {
     "grammar_syntax",
@@ -126,6 +369,15 @@ def audit_polish(
             {"severity": severity, "pillar": pillar, "code": code, "sentence_id": sid, "detail": detail}
         )
 
+    if not prof_sents:
+        add_finding(
+            "error",
+            "completeness",
+            "EMPTY_MANUSCRIPT",
+            "DOCUMENT",
+            "Input manuscript contains 0 prose sentences; cannot certify polishing pass.",
+        )
+
     missing_ids = [s["sentence_id"] for s in prof_sents if s["sentence_id"] not in entry_map]
     for mid in missing_ids:
         add_finding("error", "completeness", "MISSING_SENTENCE_ENTRY", mid, f"Sentence {mid} missing from polish_ledger.json.")
@@ -154,6 +406,15 @@ def audit_polish(
         action = str(entry.get("action") or ("modified" if pol != orig else "unchanged"))
         is_modified = (pol.strip() != orig.strip()) or action == "modified"
         polished_sentences_for_rescan.append({"sentence_id": sid, "section": s.get("section", ""), "original": pol})
+
+        if orig.strip() and not pol.strip():
+            add_finding(
+                "error",
+                "completeness",
+                "EMPTY_POLISHED_SENTENCE",
+                sid,
+                "Non-empty original sentence was wiped to an empty polished string.",
+            )
 
         if entry.get("requires_author_confirmation"):
             confirm_count += 1
@@ -211,8 +472,8 @@ def audit_polish(
                         sid,
                         f"Protected {kind} anchor '{norm_val}' from original was dropped or altered during polishing.",
                     )
-            # Check newly introduced (potentially fabricated) citations, cross-refs, or measured numbers+units
-            if kind in ("citations", "cross_refs"):
+            # Check newly introduced (potentially fabricated) formulas, citations, cross-refs, or measured numbers+units
+            if kind in ("formulas", "citations", "cross_refs"):
                 for norm_val, cnt in p_cnt.items():
                     if cnt > o_cnt.get(norm_val, 0):
                         add_finding(
@@ -259,14 +520,23 @@ def audit_polish(
                 sid,
                 f"Tentative hedge(s) {orig_l1} dropped and upgraded to strong causal claim(s) {pol_l3}.",
             )
-        elif orig_l1 and not pol_l1 and not entry.get("requires_author_confirmation"):
-            add_finding(
-                "error",
-                "hedging_conservation",
-                "QUALIFIER_DROPPED",
-                sid,
-                f"Tentative hedge(s) {orig_l1} disappeared in polished text without preserving uncertainty strength.",
-            )
+        elif orig_l1 and not pol_l1:
+            if entry.get("requires_author_confirmation"):
+                add_finding(
+                    "warning",
+                    "hedging_conservation",
+                    "QUALIFIER_DROPPED_PENDING_CONFIRMATION",
+                    sid,
+                    f"Tentative hedge(s) {orig_l1} removed with author confirmation flag; verify uncertainty strength is not unintentionally inflated.",
+                )
+            else:
+                add_finding(
+                    "error",
+                    "hedging_conservation",
+                    "QUALIFIER_DROPPED",
+                    sid,
+                    f"Tentative hedge(s) {orig_l1} disappeared in polished text without preserving uncertainty strength.",
+                )
         elif orig_l2 and not pol_l2 and added_l3:
             add_finding(
                 "error",
@@ -286,6 +556,19 @@ def audit_polish(
                 sid,
                 "Original sentence contained explicit negation/scope restriction that disappeared in polished text.",
             )
+        elif orig_neg == 0 and pol_neg > 0:
+            add_finding(
+                "error",
+                "hedging_conservation",
+                "NEGATION_ADDED",
+                sid,
+                "Polished sentence introduced explicit negation absent from original (potential polarity flip).",
+            )
+
+        # Predicate/clause-unit hedging & negation scope conservation (handles reordering, clause collapse, & relative clauses)
+        if is_modified:
+            for sc_sev, sc_code, sc_detail in _audit_clause_scope_conservation(orig, pol, orig_l1, pol_l1, orig_neg, pol_neg):
+                add_finding(sc_sev, "hedging_conservation", sc_code, sid, sc_detail)
 
         # 3. Terminology & Style Register Checks ("说得像")
         for t in locked_terms:
@@ -431,9 +714,25 @@ def main() -> int:
     parser.add_argument("--strict", action="store_true", help="Exit with code 1 when error_count > 0.")
     args = parser.parse_args()
 
-    profile = json.loads(Path(args.profile).read_text(encoding="utf-8-sig"))
-    ledger = json.loads(Path(args.ledger).read_text(encoding="utf-8-sig"))
-    glossary = json.loads(Path(args.glossary).read_text(encoding="utf-8-sig")) if args.glossary and Path(args.glossary).exists() else None
+    def _load_json_strict(path_str: str, label: str) -> dict[str, Any]:
+        p = Path(path_str)
+        if not p.exists():
+            raise ValueError(f"Missing {label} file: {path_str}")
+        try:
+            obj = json.loads(p.read_text(encoding="utf-8-sig"))
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Malformed JSON in {label} ({path_str}): {exc}") from exc
+        if not isinstance(obj, dict):
+            raise ValueError(f"Expected JSON object in {label} ({path_str}), got {type(obj).__name__}")
+        return obj
+
+    try:
+        profile = _load_json_strict(args.profile, "profile")
+        ledger = _load_json_strict(args.ledger, "ledger")
+        glossary = _load_json_strict(args.glossary, "glossary") if args.glossary else None
+    except ValueError as exc:
+        print(json.dumps({"status": "error", "error": "INVALID_INPUT_JSON", "detail": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        return 2
 
     audit = audit_polish(profile, ledger, glossary=glossary)
 

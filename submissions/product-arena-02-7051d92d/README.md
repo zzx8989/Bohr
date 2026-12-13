@@ -14,7 +14,8 @@
 │   ├── apply_polish_pack.py                     # 稀疏 edit_pack 编译、词级编辑率计算与一键闭环流水线
 │   ├── audit_polish_fidelity.py                 # 事实守恒/防编造、防断言升级、最小编辑率门控与改后全篇术语回扫
 │   ├── render_polished_outputs.py               # 无损重构润色成稿、词级差异对照表与改后术语核查表
-│   └── build_result_json.py                     # 组装 Harbor 合规的 /app/output/result.json
+│   ├── build_result_json.py                     # 递归校验 output_contract 并组装 Harbor 合规 /app/output/result.json
+│   └── self_test.py                             # 24 项对抗边界与闭环回归自检脚本（Red->Green）
 ├── references/
 │   ├── register_and_hedging_guide.md            # 五种语域与认识论限定三级守恒指南
 │   └── harbor_contract.md                       # Harbor 运行契约说明
@@ -28,16 +29,21 @@
 ## 快速自检命令
 
 ```bash
+# 1. 运行全套 24 项对抗边界与闭环回归测试（零工作区污染）
+python -B scripts/self_test.py
+
+# 2. 最小稀疏补丁一键闭环示例（Example Only）
 python -B scripts/pre_scan_manuscript.py \
   --input examples/minimal_polish_example/draft_paper.tex \
   --register journal_paper \
-  --out /tmp/pol_ex_prof.json
+  --out /tmp/pol_ex_prof.json \
+  --out-md /tmp/pol_ex_prof.md
 
-python -B scripts/audit_polish_fidelity.py \
+python -B scripts/apply_polish_pack.py \
   --profile /tmp/pol_ex_prof.json \
-  --ledger examples/minimal_polish_example/polish_ledger_pass.json \
+  --pack examples/minimal_polish_example/edit_pack_pass.json \
   --glossary examples/minimal_polish_example/glossary.json \
-  --out-json /tmp/pol_ex_audit.json \
-  --out-md /tmp/pol_ex_audit.md \
+  --out-ledger /tmp/pol_ex_ledger.json \
+  --finalize-dir /tmp/pol_ex_out \
   --strict
 ```

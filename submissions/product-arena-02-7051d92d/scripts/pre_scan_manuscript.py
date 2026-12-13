@@ -21,9 +21,89 @@ sys.dont_write_bytecode = True
 import argparse
 from collections import Counter, defaultdict
 import json
+import os
 from pathlib import Path
 import re
 from typing import Any
+
+ALLOWED_MANUSCRIPT_EXTS = {".md", ".tex", ".txt", ".rst", ".markdown", ""}
+
+META_FILENAMES = {
+    "task.md",
+    "case.json",
+    "challenge.json",
+    "config.json",
+    "skill.md",
+    "submission.md",
+    "result.json",
+    "polish_audit.json",
+    "polish_ledger.json",
+    "manuscript_profile.json",
+}
+
+META_CONTENT_MARKERS = (
+    "# runtime contract",
+    "## harbor技术提交约定",
+    "/app/submission/skill.md",
+    "create /app/submission/skill.md",
+    "resource entry point: environment/resources.yaml",
+)
+
+
+def _looks_like_meta_or_spec(raw_text: str) -> str | None:
+    """Detect renamed challenge specs, Harbor contracts, or SKILL.md files by structural multi-signal checks."""
+    # Strip fenced code blocks and inline backticks so papers quoting Harbor/contract strings are not misclassified
+    stripped_prose = re.sub(r"```[\s\S]*?```", " ", raw_text)
+    stripped_prose = re.sub(r"`[^`\n]+`", " ", stripped_prose)
+    lower = stripped_prose.lower()
+
+    harbor_signals = 0
+    for marker in META_CONTENT_MARKERS:
+        if marker in lower:
+            harbor_signals += 1
+    if "评分维度概要" in stripped_prose and "交付要求" in stripped_prose:
+        harbor_signals += 1
+    if harbor_signals >= 2:
+        return "contains multiple Harbor/challenge contract structure signals"
+
+    # Strict YAML frontmatter block check: parse only the `description` value itself (no cross-field bleed)
+    # and ALSO require explicit Skill-manual structural evidence in the document body.
+    fm_m = re.match(r"^\s*---\r?\n([\s\S]{10,1600}?)\r?\n---(?:\r?\n|$)", raw_text)
+    if fm_m:
+        fm_lines = fm_m.group(1).splitlines()
+        has_kebab_name = False
+        desc_parts: list[str] = []
+        in_desc = False
+        for ln in fm_lines:
+            if re.match(r"^name:\s*[a-z0-9][a-z0-9\-_]{2,}\s*$", ln):
+                has_kebab_name = True
+                in_desc = False
+                continue
+            d_m = re.match(r"^description:\s*(.*)$", ln)
+            if d_m:
+                in_desc = True
+                val = d_m.group(1).strip()
+                if val not in {">-", ">", "|", "|-"}:
+                    desc_parts.append(val)
+                continue
+            if in_desc:
+                if ln.startswith((" ", "\t")):
+                    desc_parts.append(ln.strip())
+                else:
+                    in_desc = False
+        if has_kebab_name and desc_parts:
+            desc_only = " ".join(desc_parts).lower()
+            after_fm = raw_text[fm_m.end() : fm_m.end() + 2000].lower()
+            body_skill_signals = (
+                ("/app/output/result.json" in after_fm)
+                + ("<skill_dir>" in after_fm)
+                + ("edit_pack.json" in after_fm)
+                + bool(re.search(r"##\s*1\.[^\n]*(?:触发|适用范围)", after_fm))
+                + ("harbor" in after_fm and "触发" in after_fm)
+            )
+            if body_skill_signals >= 1 and any(k in desc_only for k in ("skill", "harbor", "result.json", "edit_pack", "触发")):
+                return "contains SKILL.md YAML frontmatter and Skill execution sections"
+    return None
 
 SUPPORTED_REGISTERS = (
     "journal_paper",
@@ -1069,29 +1149,91 @@ def decompose_manuscript(raw_text: str, is_latex: bool) -> list[dict[str, Any]]:
     return blocks
 
 
+def _extract_acronym_expansion(prefix_text: str, acr: str) -> str:
+    """Extract the minimal plausible full-form expansion immediately preceding `(ACR)`."""
+    # Stop at clause/sentence boundaries so earlier words are never swallowed
+    tail = re.split(r"[,.;:!?()\[\]\n]", prefix_text)[-1].strip()
+    if not tail:
+        return ""
+    # Chinese expansion (2-14 CJK chars right before parenthesis)
+    zh_m = re.search(r"([\u4e00-\u9fff]{2,14})$", tail)
+    if zh_m:
+        return zh_m.group(1)
+    words = [w for w in re.split(r"\s+", tail) if w]
+    if not words:
+        return ""
+    letters = [c.lower() for c in acr if c.isalpha()]
+    max_w = min(len(words), max(len(letters) + 2, 1), 6)
+    # Try matching the shortest suffix of words whose initials (or single-word internal parts) cover `acr`
+    for k in range(1, max_w + 1):
+        cand = words[-k:]
+        # Skip leading English stopwords/articles when k > 1
+        if k > 1 and cand[0].lower() in {"a", "an", "the", "of", "in", "on", "for", "to", "by", "with", "before", "after", "and", "or", "is", "are", "was", "were", "be", "being", "used"}:
+            continue
+        if k == 1:
+            # Single compound word (e.g., Polyimide -> PI, electroadhesion -> EA)
+            w_low = cand[0].lower()
+            if letters and w_low.startswith(letters[0]):
+                pos = 0
+                ok = True
+                for ch in letters:
+                    idx = w_low.find(ch, pos)
+                    if idx < 0:
+                        ok = False
+                        break
+                    pos = idx + 1
+                if ok:
+                    return cand[0]
+        else:
+            # Multi-word phrase: split hyphenated parts too
+            parts: list[str] = []
+            for w in cand:
+                parts.extend([p for p in re.split(r"-", w) if p])
+            initials = [p[0].lower() for p in parts if p and p[0].isalpha()]
+            if letters and initials and initials[0] == letters[0]:
+                # Check if `letters` is a subsequence of `initials`
+                it = iter(initials)
+                if all(ch in it for ch in letters):
+                    return " ".join(cand)
+    # Fallback: take at most len(letters) trailing non-stopword tokens
+    fallback = words[-min(len(words), max(len(letters), 1)) :]
+    while len(fallback) > 1 and fallback[0].lower() in {"a", "an", "the", "of", "in", "on", "for", "to", "by", "with", "before", "after", "and", "or", "is", "are", "was", "were", "used"}:
+        fallback = fallback[1:]
+    return " ".join(fallback)
+
+
 def detect_acronyms_and_variants(sentences: list[dict[str, Any]]) -> dict[str, Any]:
     """Scan acronyms (first-use & re-definition) and hyphenation/casing terminology drift."""
-    acronym_def_re = re.compile(
-        r"([A-Za-z][A-Za-z\-]+(?:\s+[A-Za-z][A-Za-z\-]+){0,5}|[\u4e00-\u9fff]{2,14})\s*[\(（]([A-Z][A-Z0-9\-]{1,7})s?[\)）]"
-    )
+    acronym_paren_re = re.compile(r"[\(（]([A-Z][A-Z0-9\-]{1,7})s?[\)）]")
     acronym_use_re = re.compile(r"\b([A-Z][A-Z0-9]{1,6})s?\b")
 
-    first_seen: dict[str, str] = {}
-    definitions: dict[str, list[dict[str, str]]] = defaultdict(list)
+    first_seen: dict[str, tuple[int, int, str]] = {}
+    definitions: dict[str, list[dict[str, Any]]] = defaultdict(list)
     occurrences: Counter[str] = Counter()
 
-    for s in sentences:
+    for s_idx, s in enumerate(sentences):
         sid = s["sentence_id"]
-        # Strip LaTeX commands and citation keys before scanning acronyms
-        clean = INLINE_FORMULA_RE.sub(" ", s["original"])
-        clean = LATEX_CITE_RE.sub(" ", clean)
-        clean = LATEX_REF_RE.sub(" ", clean)
+        # Strip LaTeX commands and citation keys before scanning acronyms (preserving length/order)
+        clean = INLINE_FORMULA_RE.sub(lambda m: " " * len(m.group(0)), s["original"])
+        clean = LATEX_CITE_RE.sub(lambda m: " " * len(m.group(0)), clean)
+        clean = LATEX_REF_RE.sub(lambda m: " " * len(m.group(0)), clean)
 
-        for m in acronym_def_re.finditer(clean):
-            acr = m.group(2)
+        def_spans: dict[str, list[tuple[int, int]]] = defaultdict(list)
+        for m in acronym_paren_re.finditer(clean):
+            acr = m.group(1)
             if acr in ROMAN_NUMERALS:
                 continue
-            definitions[acr].append({"sentence_id": sid, "expansion": m.group(1).strip()})
+            prefix = clean[: m.start()]
+            expansion = _extract_acronym_expansion(prefix, acr)
+            if expansion:
+                definitions[acr].append(
+                    {
+                        "sentence_id": sid,
+                        "expansion": expansion,
+                        "_pos": (s_idx, m.start(1)),
+                    }
+                )
+                def_spans[acr].append((m.start(1), m.end(1)))
 
         for m in acronym_use_re.finditer(clean):
             acr = m.group(1)
@@ -1099,25 +1241,27 @@ def detect_acronyms_and_variants(sentences: list[dict[str, Any]]) -> dict[str, A
                 continue
             occurrences[acr] += 1
             if acr not in first_seen:
-                first_seen[acr] = sid
+                first_seen[acr] = (s_idx, m.start(1), sid)
 
     acronym_issues: list[dict[str, Any]] = []
     acronym_inventory: list[dict[str, Any]] = []
     for acr, count in sorted(occurrences.items()):
-        defs = definitions.get(acr, [])
-        first_sid = first_seen[acr]
-        defined_at_first = any(d["sentence_id"] == first_sid for d in defs)
+        defs_raw = definitions.get(acr, [])
+        first_s_idx, first_char_idx, first_sid = first_seen[acr]
+        defs_public = [{"sentence_id": d["sentence_id"], "expansion": d["expansion"]} for d in defs_raw]
+        first_def_pos = defs_raw[0]["_pos"] if defs_raw else None
+        used_before_def = bool(first_def_pos is not None and (first_s_idx, first_char_idx) < first_def_pos)
         acronym_inventory.append(
             {
                 "acronym": acr,
                 "count": count,
                 "first_sentence_id": first_sid,
-                "definitions": defs,
+                "definitions": defs_public,
                 "is_universal": acr in UNIVERSAL_ACRONYMS,
             }
         )
         if acr not in UNIVERSAL_ACRONYMS:
-            if not defs:
+            if not defs_raw:
                 acronym_issues.append(
                     {
                         "type": "undefined_acronym",
@@ -1127,28 +1271,28 @@ def detect_acronyms_and_variants(sentences: list[dict[str, Any]]) -> dict[str, A
                         "detail": f"Acronym '{acr}' used {count} time(s) starting at {first_sid} without explicit full-form definition.",
                     }
                 )
-            elif not defined_at_first:
+            elif used_before_def:
                 acronym_issues.append(
                     {
                         "type": "used_before_definition",
                         "acronym": acr,
                         "first_sentence_id": first_sid,
-                        "defined_at": defs[0]["sentence_id"],
-                        "detail": f"Acronym '{acr}' appears at {first_sid} before its first definition at {defs[0]['sentence_id']}.",
+                        "defined_at": defs_raw[0]["sentence_id"],
+                        "detail": f"Acronym '{acr}' appears at {first_sid} before its first definition at {defs_raw[0]['sentence_id']}.",
                     }
                 )
-        if len(defs) > 1:
+        if len(defs_raw) > 1:
             acronym_issues.append(
                 {
                     "type": "redundant_redefinition",
                     "acronym": acr,
-                    "definitions": defs,
-                    "detail": f"Acronym '{acr}' is defined {len(defs)} times ({', '.join(d['sentence_id'] for d in defs)}).",
+                    "definitions": defs_public,
+                    "detail": f"Acronym '{acr}' is defined {len(defs_raw)} times ({', '.join(d['sentence_id'] for d in defs_raw)}).",
                 }
             )
 
     # Scan hyphenation vs space-separated bigrams / compound words (e.g. `electro-adhesion` vs `electroadhesion`,
-    # `wall-climbing` vs `wall climbing`)
+    # `wall-climbing` vs `wall climbing`) AND mid-sentence pure case-only terminology drift
     full_prose = "\n".join(
         INLINE_FORMULA_RE.sub(" ", s["original"]).replace("\u00a0", " ") for s in sentences
     )
@@ -1175,6 +1319,38 @@ def detect_acronyms_and_variants(sentences: list[dict[str, Any]]) -> dict[str, A
                     "concept_key": key,
                     "observed_forms": forms,
                     "detail": f"Inconsistent spelling/hyphenation variants detected: {forms}",
+                }
+            )
+
+    # Mid-sentence case-only drift (e.g. `Electroadhesion` vs `electroadhesion` away from sentence start)
+    mid_case_forms: dict[str, Counter[str]] = defaultdict(Counter)
+    for s in sentences:
+        clean_s = INLINE_FORMULA_RE.sub(" ", s["original"])
+        clean_s = LATEX_CITE_RE.sub(" ", clean_s)
+        clean_s = LATEX_REF_RE.sub(" ", clean_s)
+        clean_s = re.sub(r"\\[a-zA-Z]+\*?(?:\[[^\]]*\])?(?:\{[^{}]*\})?", " ", clean_s)
+        for m in re.finditer(r"\b([A-Za-z]{5,})\b", clean_s):
+            word = m.group(1)
+            # Ignore sentence-initial words (only whitespace/quotes/opening punctuation before)
+            if not clean_s[: m.start()].strip(" \t\r\n\"'([（【"):
+                continue
+            # Ignore all-caps acronyms
+            if word.isupper():
+                continue
+            mid_case_forms[word.lower()][word] += 1
+
+    for low_key, form_cnt in sorted(mid_case_forms.items()):
+        if low_key in seen_keys:
+            continue
+        has_lower = any(w.islower() for w in form_cnt)
+        has_cap = any(w[0].isupper() for w in form_cnt)
+        if len(form_cnt) > 1 and has_lower and has_cap:
+            seen_keys.add(low_key)
+            variant_clusters.append(
+                {
+                    "concept_key": low_key,
+                    "observed_forms": dict(form_cnt),
+                    "detail": f"Inconsistent mid-sentence capitalization variants detected: {dict(form_cnt)}",
                 }
             )
 
@@ -1380,12 +1556,124 @@ def main() -> int:
         default=None,
         help="Optional path to emit a pre-populated polish_ledger.json skeleton.",
     )
+    parser.add_argument(
+        "--allow-meta-file",
+        action="store_true",
+        help="Allow scanning challenge/meta filenames such as task.md or case.json.",
+    )
     args = parser.parse_args()
 
     input_path = Path(args.input)
     if not input_path.exists():
-        print(json.dumps({"error": f"Input manuscript not found: {input_path.as_posix()}"}, ensure_ascii=False), file=sys.stderr)
+        print(
+            json.dumps(
+                {"status": "error", "error": "INPUT_NOT_FOUND", "detail": f"Input manuscript not found: {input_path.as_posix()}"},
+                ensure_ascii=False,
+            ),
+            file=sys.stderr,
+        )
         return 2
+    if input_path.is_dir():
+        print(
+            json.dumps(
+                {"status": "error", "error": "INPUT_IS_DIRECTORY", "detail": f"Expected a manuscript file, got directory: {input_path.as_posix()}"},
+                ensure_ascii=False,
+            ),
+            file=sys.stderr,
+        )
+        return 2
+    if not args.allow_meta_file and input_path.name.lower() in META_FILENAMES:
+        print(
+            json.dumps(
+                {
+                    "status": "error",
+                    "error": "META_FILE_BLOCKED",
+                    "detail": f"Refusing to scan challenge/meta file '{input_path.name}' as a manuscript. Select the actual manuscript file (or pass --allow-meta-file if truly intended).",
+                },
+                ensure_ascii=False,
+            ),
+            file=sys.stderr,
+        )
+        return 2
+    if not args.allow_meta_file and input_path.suffix.lower() not in ALLOWED_MANUSCRIPT_EXTS:
+        print(
+            json.dumps(
+                {
+                    "status": "error",
+                    "error": "UNSUPPORTED_MANUSCRIPT_EXTENSION",
+                    "detail": f"Refusing to scan non-manuscript extension '{input_path.suffix}' ({input_path.name}). Supported manuscript extensions: {sorted(ALLOWED_MANUSCRIPT_EXTS)} (or pass --allow-meta-file).",
+                },
+                ensure_ascii=False,
+            ),
+            file=sys.stderr,
+        )
+        return 2
+    if not args.allow_meta_file:
+        preview_text = input_path.read_bytes()[:16384].decode("utf-8-sig", errors="replace")
+        meta_reason = _looks_like_meta_or_spec(preview_text)
+        if meta_reason:
+            print(
+                json.dumps(
+                    {
+                        "status": "error",
+                        "error": "META_CONTENT_BLOCKED",
+                        "detail": f"Refusing to scan '{input_path.name}' as a manuscript because it {meta_reason} (pass --allow-meta-file if truly intended).",
+                    },
+                    ensure_ascii=False,
+                ),
+                file=sys.stderr,
+            )
+            return 2
+
+    def _same_path(a: Path, b: Path) -> bool:
+        if a.resolve() == b.resolve():
+            return True
+        if a.exists() and b.exists():
+            try:
+                return os.path.samefile(a, b)
+            except OSError:
+                return False
+        return False
+
+    out_path = Path(args.out)
+    planned_outs: list[tuple[str, Path]] = [("--out", out_path)]
+    if args.out_md:
+        planned_outs.append(("--out-md", Path(args.out_md)))
+    if args.skeleton_ledger:
+        planned_outs.append(("--skeleton-ledger", Path(args.skeleton_ledger)))
+
+    for flag, p_out in planned_outs:
+        if _same_path(p_out, input_path):
+            print(
+                json.dumps(
+                    {
+                        "status": "error",
+                        "error": "OUTPUT_PATH_COLLISION",
+                        "detail": f"{flag} ({p_out.as_posix()}) collides with --input ({input_path.as_posix()}).",
+                    },
+                    ensure_ascii=False,
+                ),
+                file=sys.stderr,
+            )
+            return 2
+
+    for idx_a in range(len(planned_outs)):
+        for idx_b in range(idx_a + 1, len(planned_outs)):
+            flag_a, p_a = planned_outs[idx_a]
+            flag_b, p_b = planned_outs[idx_b]
+            if _same_path(p_a, p_b):
+                print(
+                    json.dumps(
+                        {
+                            "status": "error",
+                            "error": "OUTPUT_PATH_COLLISION",
+                            "detail": f"{flag_a} ({p_a.as_posix()}) collides with {flag_b} ({p_b.as_posix()}).",
+                        },
+                        ensure_ascii=False,
+                    ),
+                    file=sys.stderr,
+                )
+                return 2
 
     profile = scan_manuscript_file(input_path, register=args.register)
     out_path = Path(args.out)

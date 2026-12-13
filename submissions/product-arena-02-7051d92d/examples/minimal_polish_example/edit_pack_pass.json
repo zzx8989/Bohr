@@ -1,0 +1,38 @@
+{
+  "target_register": "journal_paper",
+  "global_notes": "Example Only: minimal-edit polishing preserving all numbers, formulas, citations, cross-references, and hedging strength.",
+  "locked_terms": [
+    {
+      "source": "electroadhesion",
+      "abbr": "EA",
+      "locked_term": "electroadhesion",
+      "forbidden_variants": ["electro-adhesion"]
+    }
+  ],
+  "edits": [
+    {
+      "sentence_id": "P01-S01",
+      "polished": "In recent years, electroadhesion technology has attracted considerable attention in wall-climbing robotics \\cite{guo2020}.",
+      "edit_types": ["grammar_syntax", "terminology_consistency", "academic_register"],
+      "rationale": "Fix subject-verb agreement ('have'->'has'), standardize 'electro-adhesion' to locked 'electroadhesion', and replace informal 'huge' with academic 'considerable'.",
+      "requires_author_confirmation": false,
+      "author_confirmation_note": ""
+    },
+    {
+      "sentence_id": "P01-S02",
+      "polished": "Our electroadhesion pad at 3.0 kV may improve shear adhesion under dry conditions (< 55\\% RH), as shown in Fig. \\ref{fig:pad}.",
+      "edit_types": ["academic_register", "terminology_consistency"],
+      "rationale": "Remove promotional 'Obviously,' and 'revolutionary', and standardize capitalization of 'electroadhesion', while strictly preserving 'may', '3.0 kV', '< 55% RH', and \\ref{fig:pad}.",
+      "requires_author_confirmation": false,
+      "author_confirmation_note": ""
+    },
+    {
+      "sentence_id": "P01-S03",
+      "polished": "However, it does not eliminate charge decay completely, and the normal force $F_n = 2.1\\text{ kPa}$ requires further testing.",
+      "edit_types": ["grammar_syntax"],
+      "rationale": "Fix third-person singular agreement ('do'->'does', 'require'->'requires') while preserving negation and inline formula $F_n = 2.1\\text{ kPa}$.",
+      "requires_author_confirmation": false,
+      "author_confirmation_note": ""
+    }
+  ]
+}

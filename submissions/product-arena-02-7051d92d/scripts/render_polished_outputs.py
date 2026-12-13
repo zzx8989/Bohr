@@ -19,6 +19,25 @@ if str(SCRIPT_DIR) not in sys.path:
 from audit_polish_fidelity import compute_minimal_edit_metrics  # noqa: E402
 
 
+def write_utf8_exact(path: Path, content: str) -> None:
+    """Write UTF-8 bytes without OS newline translation so LF/CRLF round-trips are byte-exact."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content.encode("utf-8"))
+
+
+def _load_json_strict(path_str: str, label: str) -> dict[str, Any]:
+    p = Path(path_str)
+    if not p.exists():
+        raise ValueError(f"Missing {label} file: {path_str}")
+    try:
+        obj = json.loads(p.read_text(encoding="utf-8-sig"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Malformed JSON in {label} ({path_str}): {exc}") from exc
+    if not isinstance(obj, dict):
+        raise ValueError(f"Expected JSON object in {label} ({path_str}), got {type(obj).__name__}")
+    return obj
+
+
 def reconstruct_manuscript(profile: dict[str, Any], ledger: dict[str, Any]) -> str:
     entry_map = {
         e["sentence_id"]: e
@@ -174,10 +193,14 @@ def main() -> int:
     parser.add_argument("--out-confirm-md", required=True, help="Output path for author_confirmation_list.md.")
     args = parser.parse_args()
 
-    profile = json.loads(Path(args.profile).read_text(encoding="utf-8-sig"))
-    ledger = json.loads(Path(args.ledger).read_text(encoding="utf-8-sig"))
-    glossary = json.loads(Path(args.glossary).read_text(encoding="utf-8-sig")) if args.glossary and Path(args.glossary).exists() else None
-    audit = json.loads(Path(args.audit).read_text(encoding="utf-8-sig")) if args.audit and Path(args.audit).exists() else None
+    try:
+        profile = _load_json_strict(args.profile, "profile")
+        ledger = _load_json_strict(args.ledger, "ledger")
+        glossary = _load_json_strict(args.glossary, "glossary") if args.glossary else None
+        audit = _load_json_strict(args.audit, "audit") if args.audit else None
+    except ValueError as exc:
+        print(json.dumps({"status": "error", "error": "INVALID_INPUT_JSON", "detail": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        return 2
 
     polished_text = reconstruct_manuscript(profile, ledger)
     ledger_md = render_sentence_edit_ledger(ledger, audit)
@@ -190,9 +213,7 @@ def main() -> int:
         (args.out_term_md, term_md),
         (args.out_confirm_md, confirm_md),
     ):
-        p = Path(path_str)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(content, encoding="utf-8")
+        write_utf8_exact(Path(path_str), content)
 
     print(
         json.dumps(
