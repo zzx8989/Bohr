@@ -8,6 +8,10 @@ when available. Pinpoints `file:line`, root cause, cascade relationships, and co
 
 from __future__ import annotations
 
+import sys
+
+sys.dont_write_bytecode = True
+
 import argparse
 import json
 import re
@@ -82,6 +86,10 @@ MATH_ENVS: frozenset[str] = frozenset(
         "alignat*",
         "eqnarray",
         "eqnarray*",
+        "IEEEeqnarray",
+        "IEEEeqnarray*",
+        "subequations",
+        "empheq",
         "math",
         "displaymath",
         "cases",
@@ -99,11 +107,25 @@ MATH_ENVS: frozenset[str] = frozenset(
 )
 
 TABULAR_ENVS: frozenset[str] = frozenset(
-    {"tabular", "tabular*", "tabularx", "longtable"}
+    {"tabular", "tabular*", "tabularx", "longtable", "xltabular", "tabulary", "supertabular", "NiceTabular"}
 )
 
-AMPERSAND_LEGAL_ENVS: frozenset[str] = TABULAR_ENVS | MATH_ENVS | frozenset(
-    {"tabu", "longtabu", "tblr", "longtblr", "tikzcd"}
+SPECIAL_SYNTAX_ENVS: frozenset[str] = frozenset(
+    {
+        "tikzpicture",
+        "pgfpicture",
+        "axis",
+        "semilogxaxis",
+        "semilogyaxis",
+        "loglogaxis",
+        "forest",
+        "circuitikz",
+        "tikzcd",
+    }
+)
+
+AMPERSAND_LEGAL_ENVS: frozenset[str] = TABULAR_ENVS | MATH_ENVS | SPECIAL_SYNTAX_ENVS | frozenset(
+    {"tabu", "longtabu", "tblr", "longtblr", "bNiceMatrix", "pNiceMatrix", "vNiceMatrix"}
 )
 
 PACKAGES_MUST_PRECEDE_HYPERREF: frozenset[str] = frozenset(
@@ -160,11 +182,18 @@ MATH_ONLY_MACROS_RE = re.compile(
 IDENTIFIER_CMD_RE = re.compile(
     r"\\(?:label|ref|eqref|pageref|autoref|cref|Cref|nameref|"
     r"cite[a-zA-Z*]*|parencite|textcite|autocite|nocite|"
-    r"url|nolinkurl|path|input|include|subfile|"
+    r"url|nolinkurl|path|detokenize|input|include|subfile|"
     r"bibliography|addbibresource|bibliographystyle|"
-    r"usepackage|RequirePackage|documentclass|definecolor|color)"
+    r"usepackage|RequirePackage|documentclass|definecolor|color|"
+    r"lstinputlisting|pgfplotstableread|hypersetup|DeclareGraphicsExtensions|"
+    r"newcolumntype|graphicspath)"
     r"(?:\s*\[[^\]]*\])*\s*\{[^}]*\}"
 )
+
+HYPERREF_OPT_RE = re.compile(r"(\\hyperref\s*)\[[^\]]*\]")
+LSTINLINE_RE = re.compile(r"\\lstinline(?:\s*\[[^\]]*\])?([^a-zA-Z0-9\s{]).*?\1")
+LSTINLINE_BRACE_RE = re.compile(r"\\lstinline(?:\s*\[[^\]]*\])?\s*\{[^{}]*\}")
+MINTINLINE_RE = re.compile(r"\\mintinline(?:\s*\[[^\]]*\])?\s*\{[^}]*\}\s*(?:\{[^}]*\}|([^a-zA-Z0-9\s{]).*?\1)")
 
 INCLUDEGRAPHICS_MASK_RE = re.compile(
     r"\\includegraphics(?:\s*\[[^\]]*\])*\s*\{[^}]*\}"
@@ -173,6 +202,23 @@ INCLUDEGRAPHICS_MASK_RE = re.compile(
 HREF_FIRST_ARG_RE = re.compile(r"(\\href\s*)\{[^}]*\}")
 VERB_INLINE_RE = re.compile(r"\\verb\*?([^a-zA-Z0-9\s]).*?\1")
 CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
+
+# Standard packages inferred from body macros/environments
+REQUIRED_PACKAGE_RULES: tuple[tuple[str, frozenset[str], re.Pattern[str], str], ...] = (
+    ("booktabs", frozenset({"booktabs"}), re.compile(r"\\(?:toprule|midrule|bottomrule|cmidrule)\b"), "booktabs rules (`\\toprule`/`\\midrule`/`\\bottomrule`)"),
+    ("tabularx", frozenset({"tabularx"}), re.compile(r"\\begin\{tabularx\}"), "`tabularx` environment"),
+    ("longtable", frozenset({"longtable"}), re.compile(r"\\begin\{longtable\}"), "`longtable` environment"),
+    ("multirow", frozenset({"multirow"}), re.compile(r"\\multirow\b"), "`\\multirow` macro"),
+    ("graphicx", frozenset({"graphicx", "graphics", "epsfig"}), re.compile(r"\\includegraphics\b"), "`\\includegraphics` macro"),
+    ("amsmath", frozenset({"amsmath", "mathtools", "IEEEtrantools"}), re.compile(r"\\(?:begin\{(?:align\*?|aligned|gather\*?|multline\*?|split|cases|pmatrix|bmatrix)\}|eqref\b|text\s*\{)"), "AMS math environments/macros (`align`/`\\eqref`/`\\text`)"),
+    ("amssymb", frozenset({"amssymb", "amsfonts", "newtxmath", "unicode-math"}), re.compile(r"\\(?:mathbb|mathfrak|lesssim|gtrsim|triangleq)\b"), "AMS symbol macros (`\\mathbb`, etc.)"),
+    ("cleveref", frozenset({"cleveref"}), re.compile(r"\\(?:cref|Cref|crefrange|Crefrange)\b"), "`\\cref`/`\\Cref` macro"),
+    ("siunitx", frozenset({"siunitx"}), re.compile(r"\\(?:SI|qty|num|si|ang)\s*(?:\[[^\]]*\])?\s*\{"), "`siunitx` macros (`\\SI`/`\\qty`/`\\num`)"),
+    ("hyperref", frozenset({"hyperref"}), re.compile(r"\\(?:href|texorpdfstring|autoref|nameref)\b"), "`hyperref` macros (`\\href`/`\\autoref`)"),
+    ("xcolor", frozenset({"xcolor", "color", "colortbl"}), re.compile(r"\\(?:textcolor|definecolor|rowcolor|cellcolor)\b"), "color macros (`\\textcolor`/`\\rowcolor`)"),
+    ("subcaption", frozenset({"subcaption", "subfig", "subfigure"}), re.compile(r"\\begin\{subfigure\}"), "`subfigure` environment"),
+    ("natbib", frozenset({"natbib", "biblatex", "acmart", "elsarticle", "revtex4-2"}), re.compile(r"\\(?:citep|citet|citealp|citealt)\b"), "`natbib` citation macros (`\\citep`/`\\citet`)"),
+)
 
 
 @dataclass
@@ -222,6 +268,13 @@ def mask_same_length(text: str, pattern: re.Pattern[str]) -> str:
 def mask_non_prose_identifiers(line: str) -> str:
     """Mask identifier arguments (\\label, \\ref, \\cite, \\url, \\includegraphics, etc.) with spaces."""
     masked = VERB_INLINE_RE.sub(lambda m: " " * len(m.group(0)), line)
+    masked = LSTINLINE_RE.sub(lambda m: " " * len(m.group(0)), masked)
+    masked = LSTINLINE_BRACE_RE.sub(lambda m: " " * len(m.group(0)), masked)
+    masked = MINTINLINE_RE.sub(lambda m: " " * len(m.group(0)), masked)
+    masked = HYPERREF_OPT_RE.sub(
+        lambda m: m.group(1) + "[" + (" " * max(0, len(m.group(0)) - len(m.group(1)) - 2)) + "]",
+        masked,
+    )
     masked = IDENTIFIER_CMD_RE.sub(lambda m: " " * len(m.group(0)), masked)
     masked = INCLUDEGRAPHICS_MASK_RE.sub(lambda m: " " * len(m.group(0)), masked)
     masked = HREF_FIRST_ARG_RE.sub(
@@ -270,8 +323,14 @@ def skip_optional_bracket(text: str, start_idx: int) -> int:
     return idx
 
 
-def count_latex_colspec_columns(colspec: str) -> int:
-    """Count effective columns declared in a LaTeX tabular/tabularx/longtable column specification."""
+def count_latex_colspec_columns(
+    colspec: str, custom_coltypes: dict[str, int] | None = None
+) -> int:
+    """Count effective columns declared in a LaTeX tabular/tabularx/longtable column specification.
+
+    Supports custom `\\newcolumntype{X}[n]{...}` definitions and `dcolumn`'s `D{a}{b}{c}`.
+    """
+    custom_map = custom_coltypes or {}
     cols = 0
     idx = 0
     n = len(colspec)
@@ -290,7 +349,7 @@ def count_latex_colspec_columns(colspec: str) -> int:
                         repeat = int(num_str.strip())
                     except ValueError:
                         repeat = 1
-                    cols += repeat * count_latex_colspec_columns(sub_str)
+                    cols += repeat * count_latex_colspec_columns(sub_str, custom_map)
                     idx = after_sub
                     continue
             idx += 1
@@ -299,10 +358,30 @@ def count_latex_colspec_columns(colspec: str) -> int:
             _, next_idx = extract_balanced_group(colspec, idx + 1, "{", "}")
             idx = next_idx if next_idx > idx + 1 else idx + 1
             continue
+        if ch in custom_map:
+            cols += 1
+            nargs = custom_map[ch]
+            cur_i = idx + 1
+            for _ in range(nargs):
+                _, next_i = extract_balanced_group(colspec, cur_i, "{", "}")
+                if next_i > cur_i:
+                    cur_i = next_i
+            idx = cur_i
+            continue
         if ch in {"p", "m", "b"}:
             cols += 1
             _, next_idx = extract_balanced_group(colspec, idx + 1, "{", "}")
             idx = next_idx if next_idx > idx + 1 else idx + 1
+            continue
+        if ch == "D":
+            # dcolumn D{inputsep}{outputsep}{decimalplaces}
+            cols += 1
+            cur_i = idx + 1
+            for _ in range(3):
+                _, next_i = extract_balanced_group(colspec, cur_i, "{", "}")
+                if next_i > cur_i:
+                    cur_i = next_i
+            idx = cur_i
             continue
         if ch in {"w", "W"}:
             cols += 1
@@ -310,7 +389,7 @@ def count_latex_colspec_columns(colspec: str) -> int:
             _, next2 = extract_balanced_group(colspec, next1, "{", "}")
             idx = next2 if next2 > idx + 1 else idx + 1
             continue
-        if ch in {"l", "c", "r", "X", "S", "N"}:
+        if ch in {"l", "c", "r", "X", "S", "N", "L", "C", "R", "J", "Y"}:
             cols += 1
             idx += 1
             if ch == "S":
@@ -322,6 +401,20 @@ def count_latex_colspec_columns(colspec: str) -> int:
             continue
         idx += 1
     return cols
+
+
+def extract_custom_columntypes(tex_texts: dict[str, str]) -> dict[str, int]:
+    """Extract `\\newcolumntype{<char>}[<nargs>]{...}` declarations across project files."""
+    coltypes: dict[str, int] = {}
+    pat = re.compile(r"\\newcolumntype\s*\{\s*([A-Za-z])\s*\}\s*(?:\[\s*(\d+)\s*\])?")
+    for raw in tex_texts.values():
+        for ln in raw.splitlines():
+            clean = strip_latex_comment(ln)
+            for m in pat.finditer(clean):
+                ch = m.group(1)
+                nargs = int(m.group(2)) if m.group(2) else 0
+                coltypes[ch] = nargs
+    return coltypes
 
 
 def find_main_tex(project_dir: Path, explicit_main: Path | None = None) -> Path | None:
@@ -370,7 +463,7 @@ def parse_bib_file(bib_path: Path, rel_name: str) -> tuple[set[str], list[Diagno
     issues: list[DiagnosticIssue] = []
     keys: set[str] = set()
     try:
-        raw_text = bib_path.read_text(encoding="utf-8", errors="replace")
+        raw_bytes = bib_path.read_bytes()
     except OSError as exc:
         issues.append(
             DiagnosticIssue(
@@ -386,6 +479,23 @@ def parse_bib_file(bib_path: Path, rel_name: str) -> tuple[set[str], list[Diagno
             )
         )
         return keys, issues
+    try:
+        raw_text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        issues.append(
+            DiagnosticIssue(
+                severity="error",
+                source="bib_parser",
+                category="bibliography",
+                code="NON_UTF8_ENCODING",
+                file=rel_name,
+                line=1,
+                message=f"Bibliography file `{rel_name}` is not valid UTF-8 ({exc}).",
+                root_cause="Non-UTF-8 encoding (e.g., GBK/Latin-1) risks silent character corruption under UTF-8 processing.",
+                fix_suggestion="Convert the .bib file explicitly from its original encoding to UTF-8 before editing or compiling.",
+            )
+        )
+        raw_text = raw_bytes.decode("utf-8", errors="replace")
 
     lines = raw_text.splitlines()
     brace_depth = 0
@@ -568,9 +678,11 @@ def parse_bib_file(bib_path: Path, rel_name: str) -> tuple[set[str], list[Diagno
 
 
 def analyze_tabular_blocks(
-    rel_file: str, stripped_lines: list[str]
+    rel_file: str,
+    stripped_lines: list[str],
+    custom_coltypes: dict[str, int] | None = None,
 ) -> list[DiagnosticIssue]:
-    """Check column counts across tabular/tabular*/tabularx/longtable environments."""
+    """Check column counts across tabular/tabular*/tabularx/xltabular/tabulary/longtable environments."""
     issues: list[DiagnosticIssue] = []
     full_text = "\n".join(stripped_lines)
 
@@ -591,7 +703,7 @@ def analyze_tabular_blocks(
                 hi = mid - 1
         return max(1, lo)
 
-    begin_tab_re = re.compile(r"\\begin\{(tabular\*?|tabularx|longtable)\}")
+    begin_tab_re = re.compile(r"\\begin\{(tabular\*?|tabularx|xltabular|tabulary|longtable)\}")
     search_pos = 0
     n = len(full_text)
 
@@ -603,7 +715,7 @@ def analyze_tabular_blocks(
         start_line = offset_to_line(m.start())
         cur = m.end()
 
-        if env_name in {"tabularx", "tabular*"}:
+        if env_name in {"tabularx", "xltabular", "tabulary", "tabular*"}:
             _, cur = extract_balanced_group(full_text, cur, "{", "}")
             cur = skip_optional_bracket(full_text, cur)
             colspec, body_start = extract_balanced_group(full_text, cur, "{", "}")
@@ -615,7 +727,7 @@ def analyze_tabular_blocks(
             search_pos = m.end()
             continue
 
-        declared_cols = count_latex_colspec_columns(colspec)
+        declared_cols = count_latex_colspec_columns(colspec, custom_coltypes)
         if declared_cols <= 0:
             search_pos = body_start
             continue
@@ -701,8 +813,8 @@ def analyze_tabular_blocks(
             rows.append((offset_to_line(row_start_offset), "".join(row_chars)))
 
         rule_strip_re = re.compile(
-            r"\\(?:toprule|midrule|bottomrule|hline|endfirsthead|endhead|endfoot|endlastfoot|morecmidrules)\b(?:\s*\[[^\]]*\])?"
-            r"|\\(?:cline| addlinespace)\s*(?:\[[^\]]*\])?\s*(?:\{[^}]*\})?"
+            r"\\(?:toprule|midrule|bottomrule|hline|endfirsthead|endhead|endfoot|endlastfoot|morecmidrules|addlinespace)\b(?:\s*\[[^\]]*\])?"
+            r"|\\(?:cline|rowcolor|arrayrulecolor)\s*(?:\[[^\]]*\])?\s*\{[^}]*\}"
             r"|\\cmidrule\s*(?:\[[^\]]*\])?\s*(?:\([^)]*\))?\s*\{[^}]*\}"
             r"|\\specialrule\s*\{[^}]*\}\s*\{[^}]*\}\s*\{[^}]*\}"
             r"|\\label\s*\{[^}]*\}"
@@ -836,10 +948,17 @@ def parse_tex_log(log_path: Path, project_dir: Path) -> dict[str, Any]:
         r"Overfull \\hbox \(([0-9.]+)pt too wide\) in (?:paragraph|alignment) at lines (\d+)--(\d+)"
     )
     missing_pkg_re = re.compile(r"LaTeX Error:\s+File [`']([^']+)' not found\.")
+    doc_class_ver_re = re.compile(r"^Document Class:\s+(\S+)\s+(.+)$")
+    pkg_ver_re = re.compile(r"^Package:\s+(\S+)\s+(.+)$")
+    missing_font_re = re.compile(r"(?:Font\s+\S+.*not loadable:|Package fontspec Error:\s+The font\s+\"([^\"]+)\"\s+cannot be found)")
 
     rerun_required = False
     has_undefined_summary = False
     overfull_boxes: list[dict[str, Any]] = []
+    loaded_classes: list[dict[str, str]] = []
+    loaded_packages: list[dict[str, str]] = []
+    seen_loaded_pkgs: set[str] = set()
+    missing_fonts: list[str] = []
 
     def _norm_rel(fpath: str) -> str:
         cleaned = fpath.lstrip("./").replace("\\", "/")
@@ -915,6 +1034,32 @@ def parse_tex_log(log_path: Path, project_dir: Path) -> dict[str, Any]:
         line = lines[idx]
         for pm in file_push_re.finditer(line):
             current_file = _norm_rel(pm.group(1))
+
+        m_dc_ver = doc_class_ver_re.match(line.strip())
+        if m_dc_ver:
+            loaded_classes.append({"name": m_dc_ver.group(1), "version": m_dc_ver.group(2).strip()})
+        m_pkg_ver = pkg_ver_re.match(line.strip())
+        if m_pkg_ver and m_pkg_ver.group(1) not in seen_loaded_pkgs:
+            seen_loaded_pkgs.add(m_pkg_ver.group(1))
+            loaded_packages.append({"name": m_pkg_ver.group(1), "version": m_pkg_ver.group(2).strip()})
+        m_mf = missing_font_re.search(line)
+        if m_mf:
+            font_desc = (m_mf.group(1) or line.strip())[:140]
+            if font_desc not in missing_fonts:
+                missing_fonts.append(font_desc)
+                issues.append(
+                    DiagnosticIssue(
+                        severity="error",
+                        source="tex_log",
+                        category="package",
+                        code="LOG_MISSING_FONT",
+                        file=current_file,
+                        line=1,
+                        message=f"Font unavailable in TeX environment: {font_desc}",
+                        root_cause="Declared font family is not installed in the container/system font library.",
+                        fix_suggestion="Run `fc-list` to inspect installed fonts and switch to an available family (e.g., Noto Serif CJK / Fandol / Latin Modern).",
+                    )
+                )
 
         if rerun_re.search(line):
             rerun_required = True
@@ -1101,6 +1246,10 @@ def parse_tex_log(log_path: Path, project_dir: Path) -> dict[str, Any]:
             "rerun_required": rerun_required,
             "overfull_hbox_count": len(overfull_boxes),
             "overfull_boxes": overfull_boxes,
+            "loaded_classes": loaded_classes,
+            "loaded_packages": loaded_packages[:60],
+            "loaded_packages_count": len(loaded_packages),
+            "missing_fonts": missing_fonts,
         },
     }
 
@@ -1112,8 +1261,11 @@ def parse_blg_log(blg_path: Path) -> list[DiagnosticIssue]:
         return issues
     text = blg_path.read_text(encoding="utf-8", errors="replace")
     rel_name = blg_path.name
-    for m in re.finditer(r'Warning--I didn\'t find a database entry for "([^"]+)"', text):
-        ckey = m.group(1)
+    for m in re.finditer(
+        r'(?:Warning--I didn\'t find a database entry for "([^"]+)"|WARN\s*-\s*I didn\'t find a database entry for \'([^\']+)\')',
+        text,
+    ):
+        ckey = m.group(1) or m.group(2)
         issues.append(
             DiagnosticIssue(
                 severity="warning",
@@ -1122,7 +1274,7 @@ def parse_blg_log(blg_path: Path) -> list[DiagnosticIssue]:
                 code="BLG_MISSING_DB_ENTRY",
                 file=rel_name,
                 line=1,
-                message=f"BibTeX database entry not found for `{ckey}`.",
+                message=f"BibTeX/Biber database entry not found for `{ckey}`.",
                 root_cause=f"`\\cite{{{ckey}}}` in manuscript has no matching `@...{{{ckey},` in `.bib`.",
                 fix_suggestion=f"Add `{ckey}` to the `.bib` database or fix the citation key.",
             )
@@ -1142,6 +1294,21 @@ def parse_blg_log(blg_path: Path) -> list[DiagnosticIssue]:
                 fix_suggestion=f"Inspect `{bfile}` around line {ln} and fix BibTeX field punctuation.",
             )
         )
+    for m in re.finditer(r"(?m)^.*ERROR\s*-\s*(.+)$", text):
+        err_msg = m.group(1).strip()
+        issues.append(
+            DiagnosticIssue(
+                severity="error",
+                source="bibtex_log",
+                category="bibliography",
+                code="BLG_BIBER_ERROR",
+                file=rel_name,
+                line=1,
+                message=f"Biber error: {err_msg}",
+                root_cause="Biber failed to process `.bcf`/`.bib` bibliography data.",
+                fix_suggestion="Fix malformed `.bib` syntax or encoding and re-run `biber`.",
+            )
+        )
     return issues
 
 
@@ -1158,7 +1325,7 @@ def check_fact_alignment(
 
     # Extract numbers accompanied by scientific units or `%`
     num_unit_re = re.compile(
-        r"(?<![a-zA-Z0-9_.-])(\d+\.\d+|\d+)\s*(?:\\)?(%|kV|V|mA|uA|N|mN|kPa|MPa|Pa|mm|cm|um|nm|Hz|kHz|ms|s|degC|K|dB|GB|MB)\b"
+        r"(?<![a-zA-Z0-9_.-])(\d+\.\d+|\d+)\s*(?:\\)?(%|kV|V|mA|uA|N|mN|kPa|MPa|Pa|mm|cm|um|μm|nm|Hz|kHz|ms|s|degC|°C|K|dB|GB|MB)(?![a-zA-Z0-9_])"
     )
     src_pairs = {(m.group(1), m.group(2)) for m in num_unit_re.finditer(src_text)}
     tex_pairs: list[tuple[str, str, str, int]] = []
@@ -1199,18 +1366,110 @@ def check_fact_alignment(
     }, issues
 
 
+def inventory_authoring_project(project_dir: Path) -> dict[str, Any]:
+    """Inventory non-TeX source materials when authoring/migrating a manuscript into LaTeX."""
+    skip_meta = {
+        "task.md",
+        "case.json",
+        "skill.md",
+        "submission.md",
+        "readme.md",
+        "instructions.md",
+        "prompt.md",
+        "rubric.md",
+        "guidelines.md",
+    }
+    draft_files: list[dict[str, Any]] = []
+    bib_files: list[str] = []
+    bib_keys: set[str] = set()
+    cls_sty_files: list[dict[str, Any]] = []
+    figure_files: list[str] = []
+    numeric_anchors: list[dict[str, str]] = []
+    num_unit_re = re.compile(
+        r"(?<![a-zA-Z0-9_.-])(\d+(?:\.\d+)?)\s*(?:\\)?(%|kV|V|mA|uA|N|mN|kPa|MPa|Pa|mm|cm|um|μm|nm|Hz|kHz|ms|s|degC|°C|K|dB|GB|MB)(?![a-zA-Z0-9_])"
+    )
+    for p in sorted(project_dir.rglob("*")):
+        if not p.is_file() or "__pycache__" in p.parts:
+            continue
+        rel = p.relative_to(project_dir).as_posix()
+        ext = p.suffix.lower()
+        if p.name.lower() in skip_meta:
+            continue
+        if ext in {".cls", ".sty"}:
+            txt = p.read_text(encoding="utf-8", errors="replace")
+            req_pkgs = sorted({
+                pkg.strip()
+                for m in re.finditer(r"\\RequirePackage(?:\s*\[[^\]]*\])?\s*\{([^}]+)\}", txt)
+                for pkg in m.group(1).split(",")
+                if pkg.strip()
+            })
+            cls_sty_files.append({"file": rel, "required_packages": req_pkgs})
+        elif ext == ".bib":
+            bib_files.append(rel)
+            bkeys, _ = parse_bib_file(p, rel)
+            bib_keys |= bkeys
+        elif ext in {".png", ".jpg", ".jpeg", ".pdf", ".eps", ".svg"}:
+            figure_files.append(rel)
+        elif ext in {".md", ".txt", ".json", ".csv", ".yaml", ".yml"}:
+            txt = p.read_text(encoding="utf-8", errors="replace")
+            headings = [ln.strip() for ln in txt.splitlines() if re.match(r"^#{1,4}\s+\S+", ln.strip())][:25]
+            draft_files.append({"file": rel, "chars": len(txt), "headings": headings})
+            for m in num_unit_re.finditer(txt):
+                pair = {"value": m.group(1), "unit": m.group(2), "file": rel}
+                if pair not in numeric_anchors and len(numeric_anchors) < 80:
+                    numeric_anchors.append(pair)
+    return {
+        "draft_files": draft_files,
+        "template_cls_sty": cls_sty_files,
+        "bib_files": bib_files,
+        "bib_keys": sorted(bib_keys),
+        "figure_files": figure_files,
+        "source_numeric_anchors": numeric_anchors,
+    }
+
+
 def diagnose_project(
     project_dir: Path,
     main_tex: Path | None = None,
     log_files: list[Path] | None = None,
     source_draft: Path | None = None,
     target_engine: str = "auto",
+    allow_authoring_mode: bool = True,
 ) -> dict[str, Any]:
     project_dir = project_dir.resolve()
     resolved_main = find_main_tex(project_dir, main_tex.resolve() if main_tex else None)
     issues: list[DiagnosticIssue] = []
 
     if resolved_main is None or not resolved_main.exists():
+        if allow_authoring_mode:
+            inv = inventory_authoring_project(project_dir)
+            if inv["draft_files"] or inv["template_cls_sty"] or inv["bib_files"]:
+                return {
+                    "status": "authoring_ready",
+                    "project_mode": "author_or_migrate_to_tex",
+                    "project_dir": project_dir.as_posix(),
+                    "main_tex": None,
+                    "recommended_engine": "pdflatex",
+                    "recommended_bib_tool": "bibtex" if inv["bib_files"] else None,
+                    "authoring_inventory": inv,
+                    "topology": {
+                        "tex_files": [],
+                        "bib_files": inv["bib_files"],
+                        "defined_bib_keys": inv["bib_keys"],
+                    },
+                    "issues": [],
+                    "summary": {
+                        "total_issue_count": 0,
+                        "error_count": 0,
+                        "root_cause_error_count": 0,
+                        "static_error_count": 0,
+                        "log_error_count": 0,
+                        "warning_count": 0,
+                        "undefined_ref_count": 0,
+                        "undefined_cite_count": 0,
+                        "issues_by_category": {},
+                    },
+                }
         issues.append(
             DiagnosticIssue(
                 severity="error",
@@ -1226,11 +1485,22 @@ def diagnose_project(
         )
         return {
             "status": "failed",
+            "project_mode": "missing_tex",
             "project_dir": project_dir.as_posix(),
             "main_tex": None,
             "topology": {},
             "issues": [asdict(i) for i in issues],
-            "summary": {"error_count": 1, "warning_count": 0},
+            "summary": {
+                "total_issue_count": 1,
+                "error_count": 1,
+                "root_cause_error_count": 1,
+                "static_error_count": 1,
+                "log_error_count": 0,
+                "warning_count": 0,
+                "undefined_ref_count": 0,
+                "undefined_cite_count": 0,
+                "issues_by_category": {"structure": 1},
+            },
         }
 
     def rel_path(p: Path) -> str:
@@ -1266,7 +1536,24 @@ def diagnose_project(
         seen_paths.add(cur_tex)
         visited_tex.append(cur_tex)
         cur_rel = rel_path(cur_tex)
-        raw = cur_tex.read_text(encoding="utf-8", errors="replace")
+        raw_bytes = cur_tex.read_bytes()
+        try:
+            raw = raw_bytes.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            issues.append(
+                DiagnosticIssue(
+                    severity="error",
+                    source="static_ast",
+                    category="structure",
+                    code="NON_UTF8_ENCODING",
+                    file=cur_rel,
+                    line=1,
+                    message=f"LaTeX source `{cur_rel}` is not valid UTF-8 ({exc}).",
+                    root_cause="Non-UTF-8 encoding (e.g., GBK/Latin-1) risks silent text corruption during editing or compilation.",
+                    fix_suggestion="Detect source encoding and convert cleanly to UTF-8 before running autofix or compilation.",
+                )
+            )
+            raw = raw_bytes.decode("utf-8", errors="replace")
         tex_contents[cur_rel] = raw
 
         for lno, raw_ln in enumerate(raw.splitlines(), start=1):
@@ -1570,6 +1857,30 @@ def diagnose_project(
             )
         )
 
+    # Inspect local .cls / .sty files for implicitly loaded packages and custom column types
+    local_cls_sty_texts: dict[str, str] = {}
+    implicitly_loaded_pkgs: set[str] = set()
+    for aux_ext in ("*.cls", "*.sty"):
+        for aux_p in sorted(project_dir.rglob(aux_ext)):
+            try:
+                aux_raw = aux_p.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            local_cls_sty_texts[rel_path(aux_p)] = aux_raw
+            for m_rp in usepackage_re.finditer(aux_raw):
+                for pk in m_rp.group(3).split(","):
+                    if pk.strip():
+                        implicitly_loaded_pkgs.add(pk.strip())
+    if doc_class["name"] in {"acmart", "IEEEtran", "revtex4-2", "elsarticle", "llncs", "beamer", "ctexart", "ctexrep", "ctexbook"}:
+        implicitly_loaded_pkgs.add(doc_class["name"])
+    if doc_class["name"] == "acmart":
+        implicitly_loaded_pkgs |= {"booktabs", "graphicx", "hyperref", "natbib", "amsmath", "xcolor"}
+    elif doc_class["name"] == "beamer":
+        implicitly_loaded_pkgs |= {"graphicx", "hyperref", "xcolor", "amsmath"}
+
+    custom_coltypes = extract_custom_columntypes({**local_cls_sty_texts, **tex_contents})
+    uses_underscore_pkg = "underscore" in pkg_first_seen or "underscore" in implicitly_loaded_pkgs
+
     # 3. Per-file AST checks: environments, braces, math delimiters, bare `_`/`^`, resizebox, tabular columns, labels/refs/cites
     defined_labels: dict[str, tuple[str, int]] = {}
     referenced_labels: list[tuple[str, str, int, str]] = []
@@ -1584,7 +1895,11 @@ def diagnose_project(
     bibitem_re = re.compile(r"\\bibitem(?:\s*\[[^\]]*\])?\s*\{([^}]+)\}")
     env_token_re = re.compile(r"\\(begin|end)\s*\{([^}]+)\}")
     resizebox_re = re.compile(r"\\resizebox\s*\{\s*\\(?:textwidth|columnwidth|linewidth)\s*\}\s*\{\s*!\s*\}")
-    newcommand_re = re.compile(r"\\(?:newcommand|renewcommand|providecommand|def|DeclareMathOperator)\b")
+    newcommand_re = re.compile(
+        r"\\(?:newcommand\*?|renewcommand\*?|providecommand\*?|DeclareRobustCommand\*?|"
+        r"newenvironment\*?|renewenvironment\*?|def|edef|gdef|xdef|DeclareMathOperator\*?)\b"
+    )
+    percent_trunc_re = re.compile(r"(?<!\\)\b\d+(?:\.\d+)?%\s*[A-Za-z\u4e00-\u9fff]{2,}")
 
     has_begin_doc = False
     has_end_doc = False
@@ -1592,6 +1907,10 @@ def diagnose_project(
     has_author = False
     has_maketitle = False
     has_abstract = False
+
+    all_loaded_pkg_names = set(pkg_first_seen.keys()) | implicitly_loaded_pkgs
+    is_unknown_custom_cls = bool(doc_class["name"] and doc_class["name"] not in STANDARD_CLASSES and not local_cls_sty_texts)
+    missing_pkg_reported: set[str] = set()
 
     for rel_f, raw_c in tex_contents.items():
         raw_lines = raw_c.splitlines()
@@ -1604,6 +1923,7 @@ def diagnose_project(
         display_bracket_open_line: int | None = None
         paren_math_open_line: int | None = None
         float_caption_seen_stack: list[tuple[str, int, bool]] = []
+        macro_def_start_depth: int | None = None
 
         for lno, raw_ln in enumerate(raw_lines, start=1):
             # Verbatim guard before comment stripping
@@ -1615,6 +1935,23 @@ def diagnose_project(
                 continue
 
             clean_ln = strip_latex_comment(raw_ln)
+            # Detect likely accidental unescaped `%` after numeric percentage mid-sentence
+            if "%" in raw_ln and not raw_ln.lstrip().startswith("%") and percent_trunc_re.search(raw_ln):
+                issues.append(
+                    DiagnosticIssue(
+                        severity="warning",
+                        source="static_ast",
+                        category="math",
+                        code="PROBABLE_UNESCAPED_PERCENT_TRUNCATION",
+                        file=rel_f,
+                        line=lno,
+                        message="Unescaped `%` immediately after a number appears to comment out trailing prose on the same line.",
+                        root_cause="In LaTeX, a bare `%` starts a comment and silently deletes everything after it on the line (e.g., `40% RH` drops `RH`).",
+                        fix_suggestion="Escape percentage signs as `\\%` (e.g., `40\\% RH`) or use `\\SI{40}{\\percent}`.",
+                        snippet=raw_ln.strip()[:140],
+                    )
+                )
+
             m_vstart = re.search(
                 r"\\begin\s*\{\s*(verbatim\*?|lstlisting|minted|comment|filecontents\*?)\s*\}",
                 clean_ln,
@@ -1627,6 +1964,43 @@ def diagnose_project(
                 continue
 
             stripped_lines.append(clean_ln)
+
+            # Check missing standard packages for macros used in body
+            for req_pkg, satisfied_by, pat_req, desc_req in REQUIRED_PACKAGE_RULES:
+                if req_pkg not in missing_pkg_reported and not (all_loaded_pkg_names & satisfied_by):
+                    if pat_req.search(clean_ln):
+                        missing_pkg_reported.add(req_pkg)
+                        issues.append(
+                            DiagnosticIssue(
+                                severity="warning" if is_unknown_custom_cls else "error",
+                                source="static_ast",
+                                category="package",
+                                code=f"MISSING_PACKAGE_{req_pkg.upper()}",
+                                file=rel_f,
+                                line=lno,
+                                message=f"Used {desc_req} without loading `\\usepackage{{{req_pkg}}}`.",
+                                root_cause=f"Macros from `{req_pkg}` trigger `! Undefined control sequence` or unknown environment errors unless `{req_pkg}` is loaded in preamble.",
+                                fix_suggestion=f"Add `\\usepackage{{{req_pkg}}}` in the preamble of `{main_rel if 'main_rel' in locals() else rel_path(resolved_main)}` (before `hyperref` unless `cleveref`).",
+                                snippet=clean_ln.strip()[:140],
+                            )
+                        )
+
+            # Advisory check for obsolete eqnarray
+            if re.search(r"\\begin\{eqnarray\*?\}", clean_ln):
+                issues.append(
+                    DiagnosticIssue(
+                        severity="warning",
+                        source="static_ast",
+                        category="math",
+                        code="OBSOLETE_EQNARRAY_ENV",
+                        file=rel_f,
+                        line=lno,
+                        message="Detected obsolete `eqnarray` environment.",
+                        root_cause="`eqnarray` produces inconsistent spacing around relation operators and overlaps equation numbers.",
+                        fix_suggestion="Replace `eqnarray` with `amsmath`'s `align` (or `align*`) environment.",
+                        snippet=clean_ln.strip()[:140],
+                    )
+                )
 
             # Metadata flags
             if "\\begin{document}" in clean_ln:
@@ -1741,6 +2115,9 @@ def diagnose_project(
             # Mask identifier commands before character-level math/brace/text scan
             scan_ln = mask_non_prose_identifiers(clean_ln)
             is_macro_def_line = bool(newcommand_re.search(clean_ln))
+            if is_macro_def_line and macro_def_start_depth is None:
+                macro_def_start_depth = len(brace_stack)
+            in_macro_def = is_macro_def_line or (macro_def_start_depth is not None)
 
             # Tokenize environments & characters along `scan_ln`
             env_spans = list(env_token_re.finditer(clean_ln))
@@ -1797,6 +2174,7 @@ def diagnose_project(
                     continue
 
                 in_math_env = any(e in MATH_ENVS for e, _ in env_stack)
+                in_special_env = any(e in SPECIAL_SYNTAX_ENVS for e, _ in env_stack)
                 in_amp_env = any(e in AMPERSAND_LEGAL_ENVS for e, _ in env_stack)
                 in_math = (
                     in_math_env
@@ -1848,7 +2226,7 @@ def diagnose_project(
                         m_cw = re.match(r"\\[a-zA-Z@]+", scan_ln[idx:])
                         if m_cw:
                             cmd_tok = m_cw.group(0)
-                            if not in_math and not is_macro_def_line and MATH_ONLY_MACROS_RE.fullmatch(cmd_tok):
+                            if not in_math and not in_macro_def and not in_special_env and MATH_ONLY_MACROS_RE.fullmatch(cmd_tok):
                                 issues.append(
                                     DiagnosticIssue(
                                         severity="error",
@@ -1872,6 +2250,20 @@ def diagnose_project(
                     if idx + 1 < ln_len and scan_ln[idx + 1] == "$":
                         if inline_math_open_line is None:
                             inline_math_open_line = lno
+                            issues.append(
+                                DiagnosticIssue(
+                                    severity="warning",
+                                    source="static_ast",
+                                    category="math",
+                                    code="OBSOLETE_DOUBLE_DOLLAR_MATH",
+                                    file=rel_f,
+                                    line=lno,
+                                    message="Detected TeX display math delimiter `$$ ... $$`.",
+                                    root_cause="Plain TeX `$$ ... $$` ignores LaTeX spacing/fleqn options and breaks `amsmath` equation numbering.",
+                                    fix_suggestion="Use `\\[ ... \\]` for unnumbered display math or `\\begin{equation}...\\end{equation}` for numbered equations.",
+                                    snippet=clean_ln.strip()[:140],
+                                )
+                            )
                         else:
                             inline_math_open_line = None
                         idx += 2
@@ -1903,7 +2295,7 @@ def diagnose_project(
                         )
                     else:
                         brace_stack.pop()
-                elif ch in {"_", "^"} and not in_math:
+                elif ch in {"_", "^"} and not in_math and not in_special_env and not (ch == "_" and uses_underscore_pkg):
                     issues.append(
                         DiagnosticIssue(
                             severity="error",
@@ -1922,7 +2314,7 @@ def diagnose_project(
                             snippet=clean_ln.strip(),
                         )
                     )
-                elif ch == "#" and not is_macro_def_line:
+                elif ch == "#" and not in_macro_def and not in_special_env:
                     issues.append(
                         DiagnosticIssue(
                             severity="error",
@@ -1937,7 +2329,7 @@ def diagnose_project(
                             snippet=clean_ln.strip(),
                         )
                     )
-                elif ch == "&" and not in_amp_env:
+                elif ch == "&" and not in_amp_env and not in_macro_def:
                     issues.append(
                         DiagnosticIssue(
                             severity="error",
@@ -1953,6 +2345,9 @@ def diagnose_project(
                         )
                     )
                 idx += 1
+
+            if macro_def_start_depth is not None and len(brace_stack) <= macro_def_start_depth:
+                macro_def_start_depth = None
 
         # End-of-file unclosed checks
         for unclosed_env, open_ln in reversed(env_stack):
@@ -2013,7 +2408,7 @@ def diagnose_project(
             )
 
         # Tabular column alignment checks on this file
-        issues.extend(analyze_tabular_blocks(rel_f, stripped_lines))
+        issues.extend(analyze_tabular_blocks(rel_f, stripped_lines, custom_coltypes))
 
     # 4. Template required metadata checks (for main manuscript classes)
     main_rel = rel_path(resolved_main)
@@ -2183,6 +2578,7 @@ def diagnose_project(
 
     return {
         "status": "clean" if len(all_errors) == 0 else "issues_found",
+        "project_mode": "repair_existing_tex",
         "project_dir": project_dir.as_posix(),
         "main_tex": main_rel,
         "recommended_engine": recommended_engine,
@@ -2194,6 +2590,7 @@ def diagnose_project(
             "bib_files": [rel_path(b) for b in bib_files],
             "graphics_refs": graphics_refs,
             "packages": packages_loaded,
+            "custom_columntypes": custom_coltypes,
             "defined_labels": sorted(defined_labels.keys()),
             "referenced_labels": sorted({r[0] for r in referenced_labels}),
             "defined_bib_keys": sorted(bib_keys),
@@ -2227,17 +2624,45 @@ def render_markdown_report(report: dict[str, Any]) -> str:
     lines = [
         "# LaTeX Project Diagnosis Report",
         "",
+        f"- **Mode**: `{report.get('project_mode', 'repair_existing_tex')}`",
         f"- **Status**: `{report['status']}`",
         f"- **Main TeX**: `{report.get('main_tex')}`",
         f"- **Document Class**: `{(topo.get('document_class') or {}).get('name') or 'unknown'}`",
         f"- **Recommended Engine**: `{report.get('recommended_engine')}` (Bib tool: `{report.get('recommended_bib_tool') or 'none'}`)",
-        f"- **Scanned Files**: `{len(topo.get('tex_files', []))}` `.tex`, `{len(topo.get('bib_files', []))}` `.bib`, `{len(topo.get('graphics_refs', []))}` figure refs",
-        f"- **Errors**: `{s['error_count']}` total (`{s.get('root_cause_error_count', s['error_count'])}` primary root causes; `{s.get('static_error_count', 0)}` static AST, `{s.get('log_error_count', 0)}` compile log)",
-        f"- **Warnings**: `{s['warning_count']}`",
-        "",
-        "## Prioritized Issues & Fixes",
-        "",
     ]
+    env_info = report.get("environment")
+    if isinstance(env_info, dict):
+        lines.append(
+            f"- **Environment**: `compiler_available={env_info.get('compiler_available')}`, "
+            f"`engines={env_info.get('available_engines')}`, `bib={env_info.get('available_bib_tools')}`, "
+            f"`preview_renderer={env_info.get('preview_renderer')}`"
+        )
+    if report.get("project_mode") == "author_or_migrate_to_tex":
+        inv = report.get("authoring_inventory") or {}
+        lines.extend(
+            [
+                "",
+                "## Source Material Inventory (Authoring / Template Migration Mode)",
+                f"- **Draft / Fact Files**: `{[d['file'] for d in inv.get('draft_files', [])]}`",
+                f"- **Template `.cls`/`.sty`**: `{[c['file'] for c in inv.get('template_cls_sty', [])]}`",
+                f"- **BibTeX Files / Keys**: `{inv.get('bib_files', [])}` (`{len(inv.get('bib_keys', []))}` keys)",
+                f"- **Figure Assets**: `{inv.get('figure_files', [])}`",
+                f"- **Extracted Numeric+Unit Anchors**: `{len(inv.get('source_numeric_anchors', []))}`",
+                "",
+            ]
+        )
+        return "\n".join(lines)
+
+    lines.extend(
+        [
+            f"- **Scanned Files**: `{len(topo.get('tex_files', []))}` `.tex`, `{len(topo.get('bib_files', []))}` `.bib`, `{len(topo.get('graphics_refs', []))}` figure refs",
+            f"- **Errors**: `{s['error_count']}` total (`{s.get('root_cause_error_count', s['error_count'])}` primary root causes; `{s.get('static_error_count', 0)}` static AST, `{s.get('log_error_count', 0)}` compile log)",
+            f"- **Warnings**: `{s['warning_count']}`",
+            "",
+            "## Prioritized Issues & Fixes",
+            "",
+        ]
+    )
     issues = report.get("issues", [])
     if not issues:
         lines.append("No static, cross-reference, bibliography, or compile-log issues detected.")
@@ -2286,6 +2711,8 @@ def main() -> int:
     )
     parser.add_argument("--out-json", default=None, help="Path to write structured diagnosis_report.json.")
     parser.add_argument("--out-md", default=None, help="Path to write human-readable diagnosis_report.md.")
+    parser.add_argument("--out-env", default=None, help="Optional path to also write tex_env.json in the same call.")
+    parser.add_argument("--skip-env", action="store_true", help="Skip probing host TeX tools.")
     args = parser.parse_args()
 
     main_tex_path = Path(args.main_tex) if args.main_tex else None
@@ -2307,6 +2734,29 @@ def main() -> int:
         target_engine=args.engine,
     )
 
+    if not args.skip_env:
+        script_dir = Path(__file__).resolve().parent
+        if str(script_dir) not in sys.path:
+            sys.path.insert(0, str(script_dir))
+        try:
+            from probe_tex_env import collect_tex_environment  # noqa: E402
+
+            env_info = collect_tex_environment()
+            report["environment"] = {
+                "compiler_available": env_info["compiler_available"],
+                "tex_distribution_banner": env_info["tex_distribution_banner"],
+                "available_engines": env_info["available_engines"],
+                "available_bib_tools": env_info["available_bib_tools"],
+                "preview_renderer": env_info["preview_renderer"],
+                "fonts_matched": (env_info.get("fonts") or {}).get("matched_families", {}),
+            }
+            if args.out_env:
+                oe = Path(args.out_env)
+                oe.parent.mkdir(parents=True, exist_ok=True)
+                oe.write_text(json.dumps(env_info, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+
     if args.out_json:
         out_j = Path(args.out_json)
         out_j.parent.mkdir(parents=True, exist_ok=True)
@@ -2321,8 +2771,11 @@ def main() -> int:
         json.dumps(
             {
                 "status": report["status"],
+                "project_mode": report.get("project_mode"),
                 "main_tex": report["main_tex"],
                 "recommended_engine": report.get("recommended_engine"),
+                "recommended_bib_tool": report.get("recommended_bib_tool"),
+                "environment": report.get("environment"),
                 "summary": report["summary"],
                 "out_json": Path(args.out_json).as_posix() if args.out_json else None,
                 "out_md": Path(args.out_md).as_posix() if args.out_md else None,

@@ -8,6 +8,10 @@ Uses Python 3.9+ standard library only (with optional runtime detection of `fitz
 
 from __future__ import annotations
 
+import sys
+
+sys.dont_write_bytecode = True
+
 import argparse
 import importlib.metadata
 import importlib.util
