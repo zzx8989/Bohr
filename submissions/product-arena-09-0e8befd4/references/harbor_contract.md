@@ -11,7 +11,7 @@
    - 最终交付目录：`/app/output/`，必须包含：
      - `result.json`：完整保留 `/input/case.json` 中所有 `output_contract` 字段及 `case_id`，并写入诚实的 `status`（`completed` / `partial` / `failed`）、`reading_result`、`sources`、`evidence_and_boundaries`、`uncertainty`、`change_records`、`artifacts`、`summary`；
      - `nanopubs.json`：通过 `validate_nanopubs.py` 校验的结构化 Nanopublication 集合；
-     - `nanopubs.jsonld` 与 `nanopubs.trig`：通过回读语法自检的标准 W3C JSON-LD 与 RDF TriG 机器可读导出文件；
+     - `nanopubs.jsonld`、`nanopubs.trig` 与 `nanopubs.nq`：基于同一规范四元组数据集导出的标准 W3C JSON-LD、RDF TriG 与 N-Quads 机器可读文件；
      - `nanopubs_report.md` 与 `nanopub_audit.md`：供人工复核逐条回到原文核对的证据追踪表与质量审计报告。
 
 3. **诚实性、边界标注与预算保护**

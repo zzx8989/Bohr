@@ -18,6 +18,12 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+from nanopub_common import SCHEMA_VERSION, is_case_wrapper_json, is_task_instruction_markdown
+
 LIGATURE_MAP: dict[str, str] = {
     "\ufb00": "ff",
     "\ufb01": "fi",
@@ -415,6 +421,7 @@ def extract_from_pdf(pdf_path: Path) -> tuple[dict[str, Any], list[dict[str, Any
     except ImportError:
         fitz_mod = None
 
+    fitz_failed_non_lock = False
     if fitz_mod is not None:
         backend = "pymupdf_fitz"
         try:
@@ -499,13 +506,15 @@ def extract_from_pdf(pdf_path: Path) -> tuple[dict[str, Any], list[dict[str, Any
                     })
             doc.close()
         except Exception as exc:
+            fitz_failed_non_lock = True
+            passages_raw = []
             boundaries.append({
-                "type": "pdf_backend_error",
-                "severity": "high",
-                "detail": f"PyMuPDF failed on '{pdf_path.name}': {type(exc).__name__}: {exc}",
+                "type": "fitz_fallback_to_pypdf",
+                "severity": "medium",
+                "detail": f"PyMuPDF failed on '{pdf_path.name}' ({type(exc).__name__}: {exc}); attempting pypdf fallback.",
             })
-            return meta, passages_raw, boundaries, backend
-    else:
+
+    if fitz_mod is None or fitz_failed_non_lock:
         try:
             import pypdf  # type: ignore
         except ImportError:
@@ -660,6 +669,22 @@ def extract_from_pdf(pdf_path: Path) -> tuple[dict[str, Any], list[dict[str, Any
             "type": "unmapped_pua_glyphs",
             "severity": "low",
             "detail": f"Encountered unmapped Private Use Area codepoints: {', '.join(sorted(unmapped_pua_all))}",
+        })
+
+    # Escalate if a substantial share of pages have no extractable text layer
+    low_text_pages = [b.get("pdf_page") for b in boundaries if b.get("type") == "scanned_or_low_text_page" and b.get("pdf_page") is not None]
+    page_cnt = int(meta.get("page_count") or 0)
+    if page_cnt > 0 and not passages_raw:
+        boundaries.append({
+            "type": "scanned_pdf_no_text_layer",
+            "severity": "high",
+            "detail": f"PDF '{pdf_path.name}' ({page_cnt} pages) yielded 0 extractable text passages; OCR or manual inspection required.",
+        })
+    elif page_cnt > 0 and len(low_text_pages) > page_cnt * 0.5:
+        boundaries.append({
+            "type": "majority_scanned_pdf",
+            "severity": "high",
+            "detail": f"{len(low_text_pages)}/{page_cnt} pages ({low_text_pages}) had minimal extractable text.",
         })
 
     # Heuristic metadata enrichment from first 2 pages without inventing facts
@@ -836,6 +861,16 @@ def extract_from_markdown_or_text(txt_path: Path) -> tuple[dict[str, Any], list[
         "source_id": None,
     }
     raw_content = txt_path.read_text(encoding="utf-8-sig")
+    if is_task_instruction_markdown(raw_content, txt_path.name):
+        boundaries.append({
+            "type": "input_contamination_error",
+            "severity": "high",
+            "detail": f"Input '{txt_path.name}' appears to be Harbor task instructions/spec rather than a scientific paper.",
+        })
+        return {
+            "title": None, "authors": [], "year": None, "doi": None,
+            "venue_or_journal": None, "version": None, "source_id": None,
+        }, [], boundaries, "contamination_rejected"
     lines = raw_content.splitlines()
     idx = 0
 
@@ -941,6 +976,27 @@ def extract_from_json(json_path: Path) -> tuple[dict[str, Any], list[dict[str, A
     boundaries: list[dict[str, Any]] = []
     passages_raw: list[dict[str, Any]] = []
     data = json.loads(json_path.read_text(encoding="utf-8-sig"))
+    if is_case_wrapper_json(data):
+        boundaries.append({
+            "type": "input_contamination_error",
+            "severity": "high",
+            "detail": f"Input '{json_path.name}' is a Harbor case wrapper JSON rather than a scientific paper.",
+        })
+        return {
+            "title": None, "authors": [], "year": None, "doi": None,
+            "venue_or_journal": None, "version": None, "source_id": None,
+        }, [], boundaries, "contamination_rejected"
+    if not isinstance(data, dict):
+        boundaries.append({
+            "type": "invalid_json_paper_root",
+            "severity": "high",
+            "detail": f"Expected JSON object at root of '{json_path.name}', got {type(data).__name__}.",
+        })
+        return {
+            "title": None, "authors": [], "year": None, "doi": None,
+            "venue_or_journal": None, "version": None, "source_id": None,
+        }, [], boundaries, "json_structured_reader"
+
     raw_meta = data.get("metadata") or data.get("source_document") or {}
     meta: dict[str, Any] = {
         "title": raw_meta.get("title") or data.get("title"),
@@ -951,7 +1007,54 @@ def extract_from_json(json_path: Path) -> tuple[dict[str, Any], list[dict[str, A
         "version": raw_meta.get("version") or data.get("version"),
         "source_id": raw_meta.get("source_id") or data.get("source_id"),
     }
-    items = data.get("paragraphs") or data.get("passages") or []
+    if isinstance(data.get("paragraphs"), list):
+        items_key = "paragraphs"
+        items = data["paragraphs"]
+    elif isinstance(data.get("passages"), list):
+        items_key = "passages"
+        items = data["passages"]
+    else:
+        items_key = "paragraphs"
+        items = []
+        if isinstance(data.get("abstract"), str) and data["abstract"].strip():
+            cleaned_abs, _, _ = clean_scientific_text(data["abstract"])
+            if cleaned_abs:
+                passages_raw.append({
+                    "text": cleaned_abs,
+                    "kind": "paragraph",
+                    "locator": {
+                        "source_file": data.get("source_file") or json_path.name,
+                        "locator_type": "json_field_path",
+                        "pdf_page": None,
+                        "json_path": "$.abstract",
+                        "section": "Abstract",
+                        "paragraph_index": 1,
+                        "figure_or_table": None,
+                    },
+                })
+        for s_idx, sec in enumerate(data.get("sections") or []):
+            if not isinstance(sec, dict):
+                continue
+            sec_title = sec.get("title") or sec.get("heading") or f"Section {s_idx + 1}"
+            sec_paras = sec.get("paragraphs") or ([sec["text"]] if sec.get("text") else [])
+            for p_i, sp in enumerate(sec_paras):
+                p_txt = sp if isinstance(sp, str) else (sp.get("text") or sp.get("content") or "" if isinstance(sp, dict) else "")
+                cleaned_p, _, _ = clean_scientific_text(str(p_txt))
+                if cleaned_p:
+                    passages_raw.append({
+                        "text": cleaned_p,
+                        "kind": "paragraph",
+                        "locator": {
+                            "source_file": data.get("source_file") or json_path.name,
+                            "locator_type": "json_field_path",
+                            "pdf_page": None,
+                            "json_path": f"$.sections[{s_idx}].paragraphs[{p_i}]",
+                            "section": sec_title,
+                            "paragraph_index": len(passages_raw) + 1,
+                            "figure_or_table": None,
+                        },
+                    })
+
     for idx, item in enumerate(items, start=1):
         if isinstance(item, str):
             cleaned, _, _ = clean_scientific_text(item)
@@ -963,7 +1066,7 @@ def extract_from_json(json_path: Path) -> tuple[dict[str, Any], list[dict[str, A
                         "source_file": json_path.name,
                         "locator_type": "json_field_path",
                         "pdf_page": None,
-                        "json_path": f"$.paragraphs[{idx - 1}]",
+                        "json_path": f"$.{items_key}[{idx - 1}]",
                         "section": "Body",
                         "paragraph_index": idx,
                         "figure_or_table": None,
@@ -984,7 +1087,7 @@ def extract_from_json(json_path: Path) -> tuple[dict[str, Any], list[dict[str, A
                     "locator_type": loc_type,
                     "pdf_page": int(pdf_pg) if isinstance(pdf_pg, int) or (isinstance(pdf_pg, str) and pdf_pg.isdigit()) else None,
                     "printed_page": item.get("printed_page"),
-                    "json_path": f"$.paragraphs[{idx - 1}]",
+                    "json_path": f"$.{items_key}[{idx - 1}]",
                     "section": item.get("section") or item.get("heading") or "Body",
                     "paragraph_index": idx,
                     "figure_or_table": item.get("figure_or_table"),
@@ -1088,7 +1191,8 @@ def main() -> int:
         default="auto",
         help="Input file format (default: auto-detect by extension).",
     )
-    parser.add_argument("--meta-json", default=None, help="Optional JSON file providing/overriding paper metadata.")
+    parser.add_argument("--case-json", default=None, help="Optional path to Harbor /input/case.json (never overwrites source paper metadata).")
+    parser.add_argument("--meta-json", default=None, help="Optional JSON file providing paper metadata (case wrappers are never allowed to overwrite source paper metadata).")
     parser.add_argument("--source-id", default=None, help="Explicit source identifier (e.g., doi:... or case-doc-1).")
     parser.add_argument("--doi", default=None, help="Explicit DOI if known.")
     parser.add_argument("--title", default=None, help="Explicit paper title override.")
@@ -1102,7 +1206,41 @@ def main() -> int:
 
     in_path = Path(args.input)
     if not in_path.exists():
-        print(json.dumps({"error": f"Input file not found: {in_path.as_posix()}"}, ensure_ascii=False), file=sys.stderr)
+        err_doc: dict[str, Any] = {
+            "schema_version": SCHEMA_VERSION,
+            "extraction_backend": "missing_input",
+            "source_document": {
+                "source_id": f"file:{in_path.name}",
+                "doi": None,
+                "title": None,
+                "authors": [],
+                "year": None,
+                "venue_or_journal": None,
+                "version": "source-v1",
+                "source_file": in_path.name,
+                "source_format": "unknown",
+                "page_count": None,
+            },
+            "summary_stats": {
+                "total_passages": 0,
+                "total_sentences": 0,
+                "high_value_claim_sentences": 0,
+                "compound_multi_claim_sentences": 0,
+                "boundary_warnings": 1,
+            },
+            "document_boundaries": [
+                {
+                    "type": "missing_input_file",
+                    "severity": "high",
+                    "detail": f"Input file not found: {in_path.as_posix()}",
+                }
+            ],
+            "passages": [],
+        }
+        out_p = Path(args.out)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(json.dumps(err_doc, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(json.dumps({"status": "missing_input", "error": f"Input file not found: {in_path.as_posix()}"}, ensure_ascii=False), file=sys.stderr)
         return 2
 
     fmt = detect_format(in_path, args.format)
@@ -1115,12 +1253,68 @@ def main() -> int:
     else:
         meta, raw_passages, boundaries, backend = extract_from_markdown_or_text(in_path)
 
-    # Apply metadata JSON file overrides if provided
+    case_id: str | None = None
+    case_ref_meta: dict[str, Any] | None = None
+
+    def _inspect_case_wrapper(ext_meta: dict[str, Any]) -> None:
+        nonlocal case_id, case_ref_meta
+        case_id = ext_meta.get("case_id") or ext_meta.get("id") or case_id
+        case_ref = {
+            k: ext_meta.get(k)
+            for k in ("case_id", "title", "doi", "authors", "year", "venue_or_journal", "source_id")
+            if ext_meta.get(k) not in (None, "", [])
+        }
+        if case_ref:
+            case_ref_meta = case_ref
+        # Never overwrite paper-extracted provenance with case wrapper labels; flag explicit conflicts
+        src_doi = (meta.get("doi") or "").strip().lower()
+        case_doi = str(ext_meta.get("doi") or "").strip().lower()
+        if src_doi and case_doi and src_doi != case_doi:
+            boundaries.append({
+                "type": "case_vs_source_metadata_conflict",
+                "severity": "medium",
+                "field": "doi",
+                "detail": f"Case metadata DOI '{ext_meta.get('doi')}' disagrees with source paper DOI '{meta.get('doi')}'; preserving source paper DOI.",
+            })
+        src_title = (meta.get("title") or "").strip().lower()
+        case_title = str(ext_meta.get("title") or "").strip().lower()
+        if src_title and case_title and src_title != case_title:
+            boundaries.append({
+                "type": "case_vs_source_metadata_conflict",
+                "severity": "info",
+                "field": "title",
+                "detail": f"Case metadata title '{ext_meta.get('title')}' differs from source paper title '{meta.get('title')}'; preserving source paper title.",
+            })
+
+    if args.case_json and Path(args.case_json).exists():
+        try:
+            ext_case = json.loads(Path(args.case_json).read_text(encoding="utf-8-sig"))
+            if isinstance(ext_case, dict):
+                _inspect_case_wrapper(ext_case)
+        except Exception as exc:
+            boundaries.append({
+                "type": "case_json_parse_error",
+                "severity": "medium",
+                "detail": f"Failed parsing --case-json '{args.case_json}': {type(exc).__name__}: {exc}",
+            })
+
+    # Apply non-case metadata JSON only for fields NOT already extracted from the paper
     if args.meta_json and Path(args.meta_json).exists():
-        ext_meta = json.loads(Path(args.meta_json).read_text(encoding="utf-8-sig"))
-        for k in ("title", "authors", "year", "doi", "venue_or_journal", "version", "source_id"):
-            if ext_meta.get(k) not in (None, "", []):
-                meta[k] = ext_meta[k]
+        try:
+            ext_meta = json.loads(Path(args.meta_json).read_text(encoding="utf-8-sig"))
+            if isinstance(ext_meta, dict):
+                if is_case_wrapper_json(ext_meta):
+                    _inspect_case_wrapper(ext_meta)
+                else:
+                    for k in ("title", "authors", "year", "doi", "venue_or_journal", "version", "source_id"):
+                        if not meta.get(k) and ext_meta.get(k) not in (None, "", []):
+                            meta[k] = ext_meta[k]
+        except Exception as exc:
+            boundaries.append({
+                "type": "meta_json_parse_error",
+                "severity": "medium",
+                "detail": f"Failed parsing --meta-json '{args.meta_json}': {type(exc).__name__}: {exc}",
+            })
 
     # Apply CLI overrides
     if args.title:
@@ -1186,7 +1380,8 @@ def main() -> int:
         })
 
     output_doc: dict[str, Any] = {
-        "schema_version": "1.0.0",
+        "schema_version": SCHEMA_VERSION,
+        "case_id": case_id,
         "extraction_backend": backend,
         "source_document": {
             "source_id": source_id,
@@ -1200,6 +1395,7 @@ def main() -> int:
             "source_format": fmt,
             "page_count": meta.get("page_count"),
         },
+        "case_reference_metadata": case_ref_meta,
         "summary_stats": {
             "total_passages": len(passages),
             "total_sentences": total_sentences,
@@ -1236,6 +1432,8 @@ def main() -> int:
             indent=2,
         )
     )
+    if backend == "contamination_rejected":
+        return 2
     return 0
 
 

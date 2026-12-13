@@ -108,10 +108,10 @@
       "pubinfo": {
         "created_at": "2026-12-08T00:00:00Z",
         "creator": "nanopublication-builder",
-        "skill_version": "1.0.0",
+        "skill_version": "1.1.0",
         "license": "CC-BY-4.0",
         "supersedes": null,
-        "review_status": "verified"
+        "review_status": "pending_audit"
       }
     }
   ],
@@ -122,6 +122,9 @@
       "status": "unreported_in_source",
       "reason": "Checked Sections 1-5 and Table 1; parameter is not reported in text layer.",
       "checked_passage_ids": [
+        "PAS-0001"
+      ],
+      "related_passage_ids": [
         "PAS-0001"
       ],
       "manual_takeover_hint": "Inspect supplementary material or original raw figure if external data exists."

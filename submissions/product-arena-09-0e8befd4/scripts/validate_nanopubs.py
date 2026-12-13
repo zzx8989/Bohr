@@ -23,6 +23,20 @@ import sys
 from pathlib import Path
 from typing import Any
 
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+from nanopub_common import (
+    extract_numbers,
+    normalize_for_match,
+    normalize_unit_token,
+    number_paired_with_unit,
+    quote_matches_text,
+    resolve_predicate,
+    unit_appears_in_text,
+)
+
 VAGUE_SUBJECTS = {
     "it", "they", "this", "that", "these", "those", "we", "authors",
     "the authors", "this paper", "this study", "this work", "our method", "the method",
@@ -34,7 +48,18 @@ COMPOUND_STMT_RE = re.compile(
     r"不仅.{1,30}而且)",
     re.IGNORECASE,
 )
-MULTI_SENT_RE = re.compile(r"[.!?。！？]\s+[A-Z\u4e00-\u9fff]")
+MULTI_SENT_RE = re.compile(r"(?:[.!?]\s+(?=[A-Z\u4e00-\u9fff])|[。！？]\s*(?=[A-Za-z0-9\u4e00-\u9fff]))")
+STMT_ABBREV_PROTECT = (
+    "Fig.", "Figs.", "Eq.", "Eqs.", "Ref.", "Refs.", "Tab.", "No.", "Vol.",
+    "pp.", "et al.", "i.e.", "e.g.", "vs.", "cf.", "approx.", "ca.",
+)
+
+
+def has_multiple_sentences(stmt: str) -> bool:
+    protected = stmt.strip()
+    for abbr in STMT_ABBREV_PROTECT:
+        protected = protected.replace(abbr, abbr.replace(".", "_DOT_"))
+    return bool(MULTI_SENT_RE.search(protected))
 CITATION_MARKER_RE = re.compile(
     r"(?:\[\s*\d+(?:\s*[,–\-]\s*\d+)*\s*\]|\([A-Z][A-Za-z\-]+\s+et\s+al\.?,?\s*(?:19|20)\d{2}[a-z]?\))"
 )
@@ -43,50 +68,6 @@ THIRD_PARTY_ATTRIBUTION_RE = re.compile(
     r"previous\s+(?:studies|work|works|research)|prior\s+(?:studies|work|research)|earlier\s+studies)\b",
     re.IGNORECASE,
 )
-NUMBER_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9_])[-+]?\d+(?:,\d{3})*(?:\.\d+)?(?![0-9.])")
-
-
-def normalize_for_match(text: str) -> str:
-    """Normalize whitespace, quotes, dashes, and soft hyphenation for robust substring alignment."""
-    s = text.lower()
-    s = (
-        s.replace("\u00a0", " ")
-        .replace("“", '"')
-        .replace("”", '"')
-        .replace("’", "'")
-        .replace("‘", "'")
-        .replace("−", "-")
-        .replace("–", "-")
-        .replace("—", "-")
-    )
-    # Collapse punctuation/hyphen spacing variations
-    s = re.sub(r"\s*-\s*", "-", s)
-    s = re.sub(r"\s+", " ", s).strip()
-    return s
-
-
-def normalize_alnum(text: str) -> str:
-    """Alphanumeric-only fallback normalization for minor OCR/PDF kerning whitespace differences."""
-    return re.sub(r"[^a-z0-9\u4e00-\u9fff]+", "", text.lower())
-
-
-def extract_numbers(text: str, allow_attached_prefix: bool = False) -> list[str]:
-    """Extract canonical numeric strings (e.g. '1,000' -> '1000', '4.0' -> '4')."""
-    nums: list[str] = []
-    pattern = (
-        re.compile(r"(?<![0-9.])\d+(?:,\d{3})*(?:\.\d+)?(?![0-9.])")
-        if allow_attached_prefix
-        else NUMBER_TOKEN_RE
-    )
-    for raw in pattern.findall(text):
-        cleaned = raw.replace(",", "").lstrip("+")
-        try:
-            val = float(cleaned)
-            canon = str(int(val)) if val.is_integer() else f"{val:g}"
-            nums.append(canon)
-        except ValueError:
-            continue
-    return nums
 
 
 def norm_entity_key(label: str) -> str:
@@ -95,15 +76,9 @@ def norm_entity_key(label: str) -> str:
     return s
 
 
-def suggest_predicate(raw_pred: str, vocab_preds: dict[str, Any]) -> str | None:
-    cand = raw_pred.lower().strip().replace("-", "_")
-    if cand in vocab_preds:
-        return cand
-    for pid, spec in vocab_preds.items():
-        for alias in spec.get("nl_aliases", []):
-            if cand == alias.lower() or cand in alias.lower() or alias.lower() in cand:
-                return pid
-    return None
+def suggest_predicate(raw_pred: str, vocab_doc: dict[str, Any]) -> str | None:
+    pred_obj, _ = resolve_predicate(raw_pred, vocab_doc)
+    return pred_obj["id"] if pred_obj else None
 
 
 def conditions_overlap(c1: dict[str, Any], c2: dict[str, Any]) -> bool:
@@ -359,7 +334,7 @@ def main() -> int:
                 f"assertion.statement is overlong (words={en_words}, chars={len(stmt)}); split paragraph/multi-claim text into atomic assertions.",
                 np_id,
             )
-        if MULTI_SENT_RE.search(stmt):
+        if has_multiple_sentences(stmt):
             add_finding(
                 "error",
                 "atomicity",
@@ -411,7 +386,7 @@ def main() -> int:
         pred_dir = str(pred.get("direction") or "").strip()
         pred_pol = str(pred.get("polarity") or "").strip()
         if pred_id not in vocab_preds:
-            suggestion = suggest_predicate(pred_id or str(pred.get("surface_form") or ""), vocab_preds)
+            suggestion = suggest_predicate(pred_id or str(pred.get("surface_form") or ""), vocab_doc)
             hint = f" Closest controlled predicate: '{suggestion}'." if suggestion else ""
             add_finding(
                 "error",
@@ -549,10 +524,18 @@ def main() -> int:
             bindings = []
 
         combined_evidence_text = ""
+        bound_quotes_text = ""
         source_has_conditional_signal = False
 
         for b_idx, b in enumerate(bindings, start=1):
             if not isinstance(b, dict):
+                add_finding(
+                    "error",
+                    "evidence_alignment",
+                    "INVALID_EVIDENCE_BINDING_FORMAT",
+                    f"Binding #{b_idx} must be a JSON object, got {type(b).__name__}.",
+                    np_id,
+                )
                 continue
             pid = str(b.get("passage_id") or "").strip()
             quote = str(b.get("evidence_quote") or "").strip()
@@ -572,6 +555,8 @@ def main() -> int:
             src_text = src_pas["text"]
             src_loc = src_pas.get("locator") or {}
             combined_evidence_text += " " + src_text
+            if quote:
+                bound_quotes_text += " " + quote
             if "conditional_scope" in (src_pas.get("claim_signals") or {}).get("signals", []):
                 source_has_conditional_signal = True
 
@@ -621,11 +606,7 @@ def main() -> int:
                     np_id,
                 )
             elif not is_unreported_marker:
-                matched = (
-                    quote in src_text
-                    or normalize_for_match(quote) in normalize_for_match(src_text)
-                    or (len(quote) >= 20 and normalize_alnum(quote) in normalize_alnum(src_text))
-                )
+                matched = quote_matches_text(quote, src_text)
                 if not matched:
                     add_finding(
                         "error",
@@ -634,6 +615,24 @@ def main() -> int:
                         f"Binding #{b_idx} evidence_quote could not be matched to passage '{pid}' verbatim or after whitespace/hyphen normalization.",
                         np_id,
                     )
+                elif "char_span" in b and b["char_span"] is not None:
+                    cs = b["char_span"]
+                    if (
+                        not isinstance(cs, list)
+                        or len(cs) != 2
+                        or not all(isinstance(x, int) for x in cs)
+                        or cs[0] < 0
+                        or cs[1] <= cs[0]
+                        or cs[1] > len(src_text)
+                        or not quote_matches_text(quote, src_text[cs[0]:cs[1]])
+                    ):
+                        add_finding(
+                            "error",
+                            "evidence_alignment",
+                            "INVALID_CHAR_SPAN",
+                            f"Binding #{b_idx} char_span={cs} does not align with evidence_quote in passage '{pid}'.",
+                            np_id,
+                        )
 
                 q_words = len(re.findall(r"[A-Za-z0-9]+", quote))
                 q_sent_count = len([s for s in re.split(r"[.!?。！？]\s+", quote.strip()) if s.strip()])
@@ -680,23 +679,57 @@ def main() -> int:
                 np_id,
             )
 
-        # Check numeric fidelity between assertion/quantification and bound passage text
+        # Check numeric & unit fidelity directly against bound evidence_quote(s)
         if combined_evidence_text and ev_type != "insufficient_or_unreported":
             ev_numbers = set(extract_numbers(combined_evidence_text)) | set(
                 extract_numbers(combined_evidence_text, allow_attached_prefix=True)
             )
-            claim_nums = set(extract_numbers(stmt))
+            quote_numbers = set(extract_numbers(bound_quotes_text)) | set(
+                extract_numbers(bound_quotes_text, allow_attached_prefix=True)
+            )
+            claim_nums = set(extract_numbers(stmt, allow_attached_prefix=True))
+            quant_nums: list[str] = []
+            q_unit = ""
             if isinstance(quant, dict):
                 for qk in ("value", "min_value", "max_value"):
                     if quant.get(qk) is not None:
-                        claim_nums.update(extract_numbers(str(quant[qk])))
-            unmatched_nums = sorted(n for n in claim_nums if n not in ev_numbers)
-            if unmatched_nums:
+                        extracted = extract_numbers(str(quant[qk]), allow_attached_prefix=True)
+                        claim_nums.update(extracted)
+                        quant_nums.extend(extracted)
+                if quant.get("raw_text") is not None:
+                    claim_nums.update(extract_numbers(str(quant["raw_text"]), allow_attached_prefix=True))
+                q_unit = str(quant.get("unit") or "").strip()
+                if q_unit and q_unit.lower() not in {"none", "null", "unitless", "dimensionless", "-"}:
+                    if not unit_appears_in_text(q_unit, bound_quotes_text):
+                        add_finding(
+                            "error",
+                            "evidence_alignment",
+                            "QUANTIFICATION_UNIT_UNGROUNDED",
+                            f"Quantification unit '{q_unit}' is not observed as a valid unit token in bound evidence_quote(s).",
+                            np_id,
+                        )
+                    elif quant_nums:
+                        unpaired = [qn for qn in dict.fromkeys(quant_nums) if not number_paired_with_unit(qn, q_unit, bound_quotes_text)]
+                        if unpaired:
+                            add_finding(
+                                "error",
+                                "evidence_alignment",
+                                "NUMERIC_UNIT_PAIR_MISMATCH",
+                                f"Quantification value(s) {unpaired} with unit '{q_unit}' are not paired with that unit in bound evidence_quote(s).",
+                                np_id,
+                            )
+            unmatched_in_quote = sorted(n for n in claim_nums if n not in quote_numbers)
+            if unmatched_in_quote:
+                unmatched_in_passage = sorted(n for n in unmatched_in_quote if n not in ev_numbers)
+                if unmatched_in_passage:
+                    msg = f"Numeric value(s) {unmatched_in_passage} in assertion/quantification do not appear in bound source passage(s)."
+                else:
+                    msg = f"Numeric value(s) {unmatched_in_quote} do not appear in the bound evidence_quote(s) (only found elsewhere in passage)."
                 add_finding(
                     "error",
                     "evidence_alignment",
                     "NUMERIC_FIDELITY_MISMATCH",
-                    f"Numeric value(s) {unmatched_nums} in assertion/quantification do not appear in bound source passage(s).",
+                    msg,
                     np_id,
                 )
 

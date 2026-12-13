@@ -5,9 +5,9 @@ Design purpose:
 - Cuts Agent JSON output overhead by ~70% under Harbor 64-turn / 16K-token budgets.
 - Deterministically inherits `source_document`, authentic `locator` (never fabricating pdf_page),
   exact `sentence_ids`, and character-level `char_span` (`[start, end]`) from `source_passages.json`.
-- Deterministically resolves controlled predicates (by ID or natural-language alias) from
-  `references/predicate_vocabulary.json`, computes Trusty-style SHA-256 content-addressable URIs,
-  and automatically deduplicates identical propositions across passages.
+- Fails closed on unknown predicates or unknown `evidence_type` (no silent fallback to
+  `direct_evidence` or `correlates_with`), computes Trusty-style SHA-256 content-addressable URIs,
+  and deduplicates compatible propositions while recomputing final merged hashes.
 """
 
 from __future__ import annotations
@@ -22,83 +22,24 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+from nanopub_common import (
+    CONFIDENCE_SCORES,
+    DEFAULT_BASE_NAMESPACE,
+    EVIDENCE_TYPE_ALIASES,
+    SCHEMA_VERSION,
+    SKILL_VERSION,
+    locate_char_span,
+    normalize_for_match,
+    quote_matches_text,
+    resolve_predicate,
+    safe_slug,
+)
 
 ENTITY_TYPE_DEFAULT = "phenomenon_or_process"
-CONFIDENCE_SCORES = {"high": 0.92, "medium": 0.72, "low": 0.45, "unverifiable": 0.15}
-EVIDENCE_TYPE_MAP = {
-    "direct": "direct_evidence",
-    "direct_evidence": "direct_evidence",
-    "indirect": "indirect_inference",
-    "indirect_inference": "indirect_inference",
-    "inference": "indirect_inference",
-    "cited": "cited_claim",
-    "cited_claim": "cited_claim",
-    "background": "cited_claim",
-    "table": "cross_modal_table_figure",
-    "figure": "cross_modal_table_figure",
-    "cross_modal_table_figure": "cross_modal_table_figure",
-    "unreported": "insufficient_or_unreported",
-    "insufficient": "insufficient_or_unreported",
-    "insufficient_or_unreported": "insufficient_or_unreported",
-}
-
-
-def normalize_for_match(text: str) -> str:
-    s = (text or "").lower()
-    s = (
-        s.replace("\u00a0", " ")
-        .replace("“", '"')
-        .replace("”", '"')
-        .replace("’", "'")
-        .replace("‘", "'")
-        .replace("−", "-")
-        .replace("–", "-")
-        .replace("—", "-")
-        .replace("\u2010", "-")
-        .replace("\u2011", "-")
-    )
-    s = re.sub(r"\s*-\s*", "-", s)
-    s = re.sub(r"\s+", " ", s).strip()
-    return s
-
-
-def normalize_alnum(text: str) -> str:
-    return re.sub(r"[^a-z0-9\u4e00-\u9fff]+", "", (text or "").lower())
-
-
-def slugify(text: str) -> str:
-    s = re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
-    return s[:48] or "entity"
-
-
-def quote_matches_text(quote: str, text: str) -> bool:
-    if not quote or not text:
-        return False
-    if quote in text:
-        return True
-    if normalize_for_match(quote) in normalize_for_match(text):
-        return True
-    if len(quote) >= 20 and normalize_alnum(quote) in normalize_alnum(text):
-        return True
-    return False
-
-
-def locate_char_span(quote: str, passage_text: str) -> list[int] | None:
-    if not quote or not passage_text:
-        return None
-    idx = passage_text.find(quote)
-    if idx != -1:
-        return [idx, idx + len(quote)]
-    idx_ci = passage_text.lower().find(quote.lower())
-    if idx_ci != -1:
-        return [idx_ci, idx_ci + len(quote)]
-    # Fallback regex tolerating whitespace/dash differences
-    tokens = [re.escape(tok) for tok in re.split(r"\s+", quote.strip()) if tok]
-    if 2 <= len(tokens) <= 45:
-        m = re.search(r"\s+".join(tokens), passage_text, flags=re.IGNORECASE)
-        if m:
-            return [m.start(), m.end()]
-    return None
 
 
 def match_sentence_ids(quote: str, passage: dict[str, Any]) -> list[str]:
@@ -112,52 +53,12 @@ def match_sentence_ids(quote: str, passage: dict[str, Any]) -> list[str]:
         if q_norm and (q_norm in s_norm or s_norm in q_norm):
             matched.append(str(s["sentence_id"]))
     if not matched and passage.get("sentences"):
-        # Token overlap fallback for multi-sentence quotes
-        q_words = set(re.findall(r"[a-z0-9]{3,}", q_norm))
+        q_words = set(re.findall(r"[a-z0-9\u4e00-\u9fff]{2,}", q_norm))
         for s in passage["sentences"]:
-            s_words = set(re.findall(r"[a-z0-9]{3,}", normalize_for_match(s.get("text") or "")))
+            s_words = set(re.findall(r"[a-z0-9\u4e00-\u9fff]{2,}", normalize_for_match(s.get("text") or "")))
             if q_words and s_words and len(q_words & s_words) / max(1, min(len(q_words), len(s_words))) >= 0.55:
                 matched.append(str(s["sentence_id"]))
     return matched
-
-
-def resolve_predicate(raw_pred: Any, vocab: dict[str, Any]) -> dict[str, Any]:
-    preds = vocab.get("predicates") or {}
-    if isinstance(raw_pred, dict):
-        pid = str(raw_pred.get("id") or "").strip()
-        surface = str(raw_pred.get("surface_form") or pid).strip()
-        pol_override = raw_pred.get("polarity")
-    else:
-        pid = str(raw_pred or "").strip()
-        surface = pid
-        pol_override = None
-
-    cand = pid.lower().replace("-", "_").replace(" ", "_")
-    chosen_id = cand if cand in preds else None
-    if not chosen_id:
-        for k, spec in preds.items():
-            aliases = [a.lower() for a in (spec.get("nl_aliases") or [])]
-            if pid.lower() in aliases or cand.replace("_", " ") in aliases:
-                chosen_id = k
-                break
-    if not chosen_id:
-        for k, spec in preds.items():
-            for a in spec.get("nl_aliases") or []:
-                if a.lower() in pid.lower() or pid.lower() in a.lower():
-                    chosen_id = k
-                    break
-            if chosen_id:
-                break
-
-    spec = preds.get(chosen_id or "", {})
-    final_id = chosen_id or cand or "correlates_with"
-    return {
-        "id": final_id,
-        "uri": spec.get("uri") or f"https://purl.org/nanopub/vocab/scipred#{final_id}",
-        "polarity": pol_override or spec.get("default_polarity") or "positive",
-        "direction": spec.get("direction") or "forward",
-        "surface_form": surface or final_id.replace("_", " "),
-    }
 
 
 def compute_trusty_hash(assertion: dict[str, Any], source_id: str, quotes: list[str]) -> str:
@@ -167,7 +68,9 @@ def compute_trusty_hash(assertion: dict[str, Any], source_id: str, quotes: list[
         "polarity": (assertion.get("predicate") or {}).get("polarity", ""),
         "object": (assertion.get("object") or {}).get("label", "").strip().lower(),
         "quant": (assertion.get("object") or {}).get("quantification"),
-        "conditions": sorted(str(c).strip().lower() for c in ((assertion.get("conditions_and_scope") or {}).get("conditions") or [])),
+        "conditions": sorted(
+            str(c).strip().lower() for c in ((assertion.get("conditions_and_scope") or {}).get("conditions") or [])
+        ),
         "source_id": source_id,
         "quotes": sorted(normalize_for_match(q) for q in quotes if q),
     }
@@ -181,13 +84,24 @@ def compile_nanopub_pack(
     passages_doc: dict[str, Any],
     vocab: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
+    compile_errors: list[dict[str, Any]] = []
+    compile_warnings: list[dict[str, Any]] = []
+
     src_doc = dict(passages_doc.get("source_document") or {})
     if isinstance(pack.get("source_document"), dict):
         for k, v in pack["source_document"].items():
-            if v not in (None, "", []):
+            if v in (None, "", []):
+                continue
+            if not src_doc.get(k):
                 src_doc[k] = v
+            elif src_doc.get(k) != v:
+                compile_warnings.append({
+                    "code": "PACK_SOURCE_METADATA_IGNORED",
+                    "field": k,
+                    "message": f"Ignored pack source_document.{k}='{v}' to preserve source-extracted '{src_doc.get(k)}'.",
+                })
 
-    base_ns = str(pack.get("base_namespace") or "https://purl.org/nanopub/temp/bohr-np/").rstrip("/") + "/"
+    base_ns = str(pack.get("base_namespace") or DEFAULT_BASE_NAMESPACE).rstrip("/") + "/"
     created_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     passages_by_id: dict[str, dict[str, Any]] = {
@@ -197,16 +111,16 @@ def compile_nanopub_pack(
 
     raw_claims = pack.get("claims") if isinstance(pack.get("claims"), list) else pack.get("nanopublications") or []
     compiled_nps: list[dict[str, Any]] = []
-    seen_hashes: dict[str, int] = {}
+    seen_hashes: dict[tuple[Any, ...], int] = {}
     dedup_merges = 0
     rebound_count = 0
 
     for idx, rc in enumerate(raw_claims, start=1):
         if not isinstance(rc, dict):
+            compile_errors.append({"index": idx, "code": "INVALID_CLAIM_ITEM", "message": "Claim entry must be a JSON object."})
             continue
         np_id = str(rc.get("np_id") or rc.get("id") or f"NP-{idx:04d}").strip()
 
-        # Support both flat shorthand and canonical nested format
         raw_assert = rc.get("assertion") if isinstance(rc.get("assertion"), dict) else rc
         raw_prov = rc.get("provenance") if isinstance(rc.get("provenance"), dict) else rc
 
@@ -214,30 +128,43 @@ def compile_nanopub_pack(
         if isinstance(raw_subj, dict):
             subj_label = str(raw_subj.get("label") or "").strip()
             subj_type = str(raw_subj.get("entity_type") or raw_assert.get("subject_type") or ENTITY_TYPE_DEFAULT).strip()
-            subj_id = str(raw_subj.get("identifier") or f"local:{slugify(subj_label)}")
+            subj_id = str(raw_subj.get("identifier") or f"local:{safe_slug(subj_label)}")
         else:
             subj_label = str(raw_subj or "").strip()
             subj_type = str(raw_assert.get("subject_type") or ENTITY_TYPE_DEFAULT).strip()
-            subj_id = f"local:{slugify(subj_label)}"
+            subj_id = f"local:{safe_slug(subj_label)}"
         if valid_entity_types and subj_type not in valid_entity_types:
-            subj_type = ENTITY_TYPE_DEFAULT
+            compile_errors.append({
+                "np_id": np_id,
+                "code": "INVALID_SUBJECT_ENTITY_TYPE",
+                "message": f"subject_type '{subj_type}' not in {sorted(valid_entity_types)}.",
+            })
+            continue
 
         raw_obj = raw_assert.get("object")
         raw_quant = raw_assert.get("quantification") or raw_assert.get("quant")
         if isinstance(raw_obj, dict):
             obj_label = str(raw_obj.get("label") or "").strip()
             obj_type = str(raw_obj.get("entity_type") or raw_assert.get("object_type") or "performance_metric").strip()
-            obj_id = str(raw_obj.get("identifier") or f"local:{slugify(obj_label)}")
+            obj_id = str(raw_obj.get("identifier") or f"local:{safe_slug(obj_label)}")
             quant_obj = raw_obj.get("quantification") if raw_obj.get("quantification") is not None else raw_quant
         else:
             obj_label = str(raw_obj or "").strip()
             obj_type = str(raw_assert.get("object_type") or "performance_metric").strip()
-            obj_id = f"local:{slugify(obj_label)}"
+            obj_id = f"local:{safe_slug(obj_label)}"
             quant_obj = raw_quant
         if valid_entity_types and obj_type not in valid_entity_types:
-            obj_type = "performance_metric"
+            compile_errors.append({
+                "np_id": np_id,
+                "code": "INVALID_OBJECT_ENTITY_TYPE",
+                "message": f"object_type '{obj_type}' not in {sorted(valid_entity_types)}.",
+            })
+            continue
 
-        pred_obj = resolve_predicate(raw_assert.get("predicate"), vocab)
+        pred_obj, pred_err = resolve_predicate(raw_assert.get("predicate"), vocab)
+        if pred_err or pred_obj is None:
+            compile_errors.append({"np_id": np_id, "code": "UNRESOLVED_PREDICATE", "message": pred_err or "Invalid predicate."})
+            continue
 
         raw_scope = raw_assert.get("conditions_and_scope")
         if isinstance(raw_scope, dict):
@@ -252,15 +179,43 @@ def compile_nanopub_pack(
             domain = str(raw_assert.get("domain") or raw_assert.get("material_or_domain") or "").strip() or None
             limitations = str(raw_assert.get("limitations") or "").strip() or None
 
-        ev_type_raw = str(raw_prov.get("evidence_type") or "direct_evidence").strip().lower()
-        ev_type = EVIDENCE_TYPE_MAP.get(ev_type_raw, "direct_evidence")
+        ev_type_raw = raw_prov.get("evidence_type")
+        if ev_type_raw is None or not str(ev_type_raw).strip():
+            compile_errors.append({
+                "np_id": np_id,
+                "code": "MISSING_EVIDENCE_TYPE",
+                "message": "evidence_type is required (direct_evidence | indirect_inference | cited_claim | cross_modal_table_figure | insufficient_or_unreported).",
+            })
+            continue
+        ev_key = str(ev_type_raw).strip().lower()
+        if ev_key not in EVIDENCE_TYPE_ALIASES:
+            compile_errors.append({
+                "np_id": np_id,
+                "code": "INVALID_EVIDENCE_TYPE",
+                "message": f"Unknown evidence_type '{ev_type_raw}'. Allowed: {sorted(set(EVIDENCE_TYPE_ALIASES.values()))}.",
+            })
+            continue
+        ev_type = EVIDENCE_TYPE_ALIASES[ev_key]
 
-        epistemic_default = "cited_prior_work" if ev_type == "cited_claim" else "asserted"
+        epistemic_default = (
+            "cited_prior_work"
+            if ev_type == "cited_claim"
+            else ("insufficient_evidence" if ev_type == "insufficient_or_unreported" else "asserted")
+        )
         epistemic = str(raw_assert.get("epistemic_status") or epistemic_default).strip()
 
-        confidence = str(raw_prov.get("confidence") or ("high" if ev_type == "direct_evidence" else "medium")).strip().lower()
-        if confidence not in CONFIDENCE_SCORES:
-            confidence = "medium"
+        raw_conf = raw_prov.get("confidence")
+        if raw_conf is None or not str(raw_conf).strip():
+            confidence = "high" if ev_type == "direct_evidence" else ("unverifiable" if ev_type == "insufficient_or_unreported" else "medium")
+        else:
+            confidence = str(raw_conf).strip().lower()
+            if confidence not in CONFIDENCE_SCORES:
+                compile_errors.append({
+                    "np_id": np_id,
+                    "code": "INVALID_CONFIDENCE",
+                    "message": f"Unknown confidence '{raw_conf}'. Allowed: {sorted(CONFIDENCE_SCORES.keys())}.",
+                })
+                continue
         conf_score = raw_prov.get("confidence_score")
         if not isinstance(conf_score, (int, float)):
             conf_score = CONFIDENCE_SCORES[confidence]
@@ -270,7 +225,6 @@ def compile_nanopub_pack(
             or f"Grounded verbatim in indexed source passage ({ev_type})."
         ).strip()
 
-        # Resolve evidence bindings deterministically from source_passages.json
         raw_bindings = raw_prov.get("evidence_bindings") or raw_prov.get("evidence")
         if isinstance(raw_bindings, list):
             b_list = [b for b in raw_bindings if isinstance(b, dict)]
@@ -292,21 +246,31 @@ def compile_nanopub_pack(
             quote = str(rb.get("evidence_quote") or rb.get("quote") or "").strip()
             pas_obj = passages_by_id.get(pid)
 
-            # Same-document deterministic re-anchoring if pid had a typo
+            # Unambiguous deterministic re-anchoring only when exactly 1 passage matches
             if quote and (pas_obj is None or not quote_matches_text(quote, pas_obj.get("text") or "")):
-                for cand_pid, cand_pas in passages_by_id.items():
-                    if quote_matches_text(quote, cand_pas.get("text") or ""):
-                        if pid != cand_pid:
-                            rebound_count += 1
-                        pid = cand_pid
-                        pas_obj = cand_pas
-                        break
+                matches = [
+                    (cand_pid, cand_pas)
+                    for cand_pid, cand_pas in passages_by_id.items()
+                    if quote_matches_text(quote, cand_pas.get("text") or "")
+                ]
+                if len(matches) == 1:
+                    cand_pid, cand_pas = matches[0]
+                    if pid != cand_pid:
+                        rebound_count += 1
+                    pid = cand_pid
+                    pas_obj = cand_pas
+                elif len(matches) > 1:
+                    compile_warnings.append({
+                        "np_id": np_id,
+                        "code": "AMBIGUOUS_PASSAGE_REANCHOR",
+                        "message": f"Quote matched multiple passages {[m[0] for m in matches]}; keeping original '{pid}'.",
+                    })
 
             loc = dict(pas_obj.get("locator") or {}) if pas_obj else dict(rb.get("locator") or {})
             sent_ids = rb.get("sentence_ids") or (match_sentence_ids(quote, pas_obj) if pas_obj else [])
             char_span = locate_char_span(quote, pas_obj.get("text") or "") if pas_obj else None
 
-            b_entry: dict[str, Any] = {
+            bindings_out.append({
                 "evidence_id": str(rb.get("evidence_id") or f"EV-{idx:03d}-{b_idx}"),
                 "passage_id": pid,
                 "sentence_ids": sent_ids,
@@ -314,8 +278,7 @@ def compile_nanopub_pack(
                 "char_span": char_span,
                 "locator": loc,
                 "supports_aspect": str(rb.get("supports_aspect") or "full_assertion"),
-            }
-            bindings_out.append(b_entry)
+            })
             if quote:
                 quotes_for_hash.append(quote)
 
@@ -343,16 +306,32 @@ def compile_nanopub_pack(
             },
         }
 
-        trusty_hash = compute_trusty_hash(assertion_obj, str(src_doc.get("source_id") or ""), quotes_for_hash)
-        # Deduplicate identical semantic assertions by Trusty hash, merging evidence bindings
-        dedup_key = compute_trusty_hash(assertion_obj, str(src_doc.get("source_id") or ""), [])
+        source_id_str = str(src_doc.get("source_id") or "")
+        trusty_hash = compute_trusty_hash(assertion_obj, source_id_str, quotes_for_hash)
+        dedup_key = (
+            compute_trusty_hash(assertion_obj, source_id_str, []),
+            epistemic,
+            ev_type,
+            (limitations or "").strip().lower(),
+        )
         if dedup_key in seen_hashes:
             existing = compiled_nps[seen_hashes[dedup_key]]
             ex_evs = existing["provenance"]["evidence_bindings"]
             ex_pairs = {(e.get("passage_id"), normalize_for_match(e.get("evidence_quote") or "")) for e in ex_evs}
+            added = False
             for b in bindings_out:
-                if (b.get("passage_id"), normalize_for_match(b.get("evidence_quote") or "")) not in ex_pairs:
+                pair = (b.get("passage_id"), normalize_for_match(b.get("evidence_quote") or ""))
+                if pair not in ex_pairs:
                     ex_evs.append(b)
+                    ex_pairs.add(pair)
+                    added = True
+            if added:
+                merged_quotes = [str(e.get("evidence_quote") or "") for e in ex_evs if e.get("evidence_quote")]
+                new_hash = compute_trusty_hash(existing["assertion"], source_id_str, merged_quotes)
+                new_uri = f"{base_ns}{existing['np_id']}.{new_hash}"
+                existing["trusty_hash"] = new_hash
+                existing["uri"] = new_uri
+                existing["head"]["np_uri"] = new_uri
             dedup_merges += 1
             continue
 
@@ -399,10 +378,10 @@ def compile_nanopub_pack(
             "pubinfo": {
                 "created_at": created_at,
                 "creator": "nanopublication-builder",
-                "skill_version": "1.1.0",
+                "skill_version": SKILL_VERSION,
                 "license": "CC-BY-4.0",
                 "supersedes": None,
-                "review_status": "verified",
+                "review_status": "pending_audit",
             },
         }
         seen_hashes[dedup_key] = len(compiled_nps)
@@ -412,40 +391,48 @@ def compile_nanopub_pack(
     unresolved_out: list[dict[str, Any]] = []
     for u_idx, ru in enumerate(unresolved_raw, start=1):
         if isinstance(ru, dict):
-            unresolved_out.append(
-                {
-                    "item_id": str(ru.get("item_id") or ru.get("id") or f"UNRES-{u_idx:04d}"),
-                    "topic_or_question": str(ru.get("topic_or_question") or ru.get("topic") or "Unresolved claim").strip(),
-                    "status": str(ru.get("status") or "unreported").strip(),
-                    "reason": str(ru.get("reason") or "").strip(),
-                    "related_passage_ids": list(ru.get("related_passage_ids") or ru.get("passage_ids") or []),
-                }
-            )
+            p_ids = list(ru.get("checked_passage_ids") or ru.get("related_passage_ids") or ru.get("passage_ids") or [])
+            item: dict[str, Any] = {
+                "item_id": str(ru.get("item_id") or ru.get("id") or f"UNRES-{u_idx:04d}"),
+                "topic_or_question": str(ru.get("topic_or_question") or ru.get("topic") or "Unresolved claim").strip(),
+                "status": str(ru.get("status") or "unreported").strip(),
+                "reason": str(ru.get("reason") or "").strip(),
+                "checked_passage_ids": p_ids,
+                "related_passage_ids": p_ids,
+            }
+            if ru.get("manual_takeover_hint"):
+                item["manual_takeover_hint"] = str(ru["manual_takeover_hint"]).strip()
+            unresolved_out.append(item)
         elif isinstance(ru, str) and ru.strip():
-            unresolved_out.append(
-                {
-                    "item_id": f"UNRES-{u_idx:04d}",
-                    "topic_or_question": ru.strip(),
-                    "status": "unreported",
-                    "reason": ru.strip(),
-                    "related_passage_ids": [],
-                }
-            )
+            unresolved_out.append({
+                "item_id": f"UNRES-{u_idx:04d}",
+                "topic_or_question": ru.strip(),
+                "status": "unreported",
+                "reason": ru.strip(),
+                "checked_passage_ids": [],
+                "related_passage_ids": [],
+            })
 
-    out_doc = {
-        "schema_version": "1.1.0",
+    out_doc: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "example_only": bool(pack.get("example_only", False)),
         "base_namespace": base_ns,
         "source_document": src_doc,
         "nanopublications": compiled_nps,
         "unresolved_or_rejected_claims": unresolved_out,
     }
+    if passages_doc.get("case_id"):
+        out_doc["case_id"] = passages_doc["case_id"]
+
     stats = {
-        "status": "ok",
+        "status": "compile_error" if compile_errors else "ok",
         "nanopublication_count": len(compiled_nps),
         "unresolved_count": len(unresolved_out),
         "dedup_merges": dedup_merges,
         "auto_rebound_passages": rebound_count,
         "trusty_uris_generated": len(compiled_nps),
+        "compile_errors": compile_errors,
+        "compile_warnings": compile_warnings,
     }
     return out_doc, stats
 
@@ -453,7 +440,8 @@ def compile_nanopub_pack(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Compile compact claims_pack.json into W3C 4-subgraph nanopubs.json.")
     parser.add_argument("--passages", required=True, help="Path to source_passages.json.")
-    parser.add_argument("--vocab", required=True, help="Path to references/predicate_vocabulary.json.")
+    default_vocab = Path(__file__).resolve().parent.parent / "references" / "predicate_vocabulary.json"
+    parser.add_argument("--vocab", default=str(default_vocab), help="Path to references/predicate_vocabulary.json.")
     parser.add_argument("--pack", required=True, help="Path to compact claims_pack.json.")
     parser.add_argument("--out", required=True, help="Output path for compiled nanopubs.json.")
     args = parser.parse_args()
@@ -469,7 +457,7 @@ def main() -> int:
 
     stats["out"] = out_path.as_posix()
     print(json.dumps(stats, ensure_ascii=False, indent=2))
-    return 0
+    return 1 if stats["compile_errors"] else 0
 
 
 if __name__ == "__main__":
