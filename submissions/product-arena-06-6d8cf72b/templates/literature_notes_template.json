@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "paper_metadata": {
     "source_file": "paper.pdf",
     "title": "Replace with actual paper title",
@@ -8,14 +8,64 @@
     "doi": null
   },
   "paper_card": {
-    "research_question": {"statement": "...", "verification_status": "machine_verified", "anchors": ["P-0001"]},
-    "data_or_specimens": [{"statement": "...", "verification_status": "machine_verified", "anchors": ["P-0002"]}],
-    "method_and_setup": [{"statement": "...", "verification_status": "machine_verified", "anchors": ["P-0003"]}],
-    "validity_preconditions": [{"precondition": "...", "verification_status": "machine_verified", "anchors": ["P-0004"]}],
-    "key_quantitative_findings": [{"statement": "...", "verification_status": "machine_verified", "anchors": ["P-0005"]}],
-    "concrete_limitations": [{"limitation": "...", "verification_status": "machine_verified", "anchors": ["P-0006"]}],
+    "research_question": {
+      "statement": "...",
+      "verification_status": "machine_verified",
+      "anchors": ["P-0001"]
+    },
+    "data_or_specimens": [
+      {
+        "statement": "...",
+        "verification_status": "machine_verified",
+        "anchors": ["P-0002"]
+      }
+    ],
+    "method_and_setup": [
+      {
+        "statement": "...",
+        "verification_status": "machine_verified",
+        "anchors": ["P-0003"]
+      }
+    ],
+    "validity_preconditions": [
+      {
+        "precondition": "...",
+        "verification_status": "machine_verified",
+        "anchors": ["P-0004"]
+      }
+    ],
+    "key_quantitative_findings": [
+      {
+        "statement": "...",
+        "preconditions": "...",
+        "precondition_anchors": ["P-0004"],
+        "counterexample_or_limit": "...",
+        "limit_anchors": ["P-0006"],
+        "verification_status": "machine_verified",
+        "anchors": ["P-0005"]
+      }
+    ],
+    "concrete_limitations": [
+      {
+        "limitation": "...",
+        "verification_status": "machine_verified",
+        "anchors": ["P-0006"]
+      }
+    ],
     "unreported_items": []
   },
+  "claim_precondition_matrix": [
+    {
+      "claim_id": "CLM-01",
+      "finding": "...",
+      "preconditions": "...",
+      "counterexample_or_limit": "...",
+      "verification_status": "machine_verified",
+      "anchors": ["P-0005"],
+      "precondition_anchors": ["P-0004"],
+      "limit_anchors": ["P-0006"]
+    }
+  ],
   "section_summaries": [
     {
       "section_id": "SEC-001",
@@ -34,7 +84,16 @@
       "aliases": ["EA"],
       "definition_or_claim": "...",
       "conditions": "...",
+      "verification_status": "machine_verified",
       "anchors": ["P-0001"]
+    }
+  ],
+  "task_answers": [
+    {
+      "question": "Optional case-specific question from task.md or case.json",
+      "answer": "...",
+      "verification_status": "machine_verified",
+      "anchors": ["P-0005"]
     }
   ]
 }

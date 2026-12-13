@@ -1,0 +1,14 @@
+{
+  "case_id": "example-notes-01",
+  "output_contract": {
+    "case_id": null,
+    "status": null,
+    "summary": null,
+    "sources": [],
+    "reading_result": {},
+    "evidence_and_boundaries": {},
+    "uncertainty": {},
+    "change_records": [],
+    "artifacts": {}
+  }
+}

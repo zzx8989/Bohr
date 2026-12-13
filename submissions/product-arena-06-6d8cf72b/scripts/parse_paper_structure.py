@@ -26,7 +26,6 @@ sys.dont_write_bytecode = True
 
 import argparse
 import importlib.util
-import json
 import math
 import re
 import shutil
@@ -37,6 +36,19 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from notes_common import (  # noqa: E402
+    NotesDataError,
+    atomic_write_text,
+    read_text_loss_checked,
+    require_dict,
+    strict_json_dumps,
+    strict_json_read,
+)
 
 # ---------------------------------------------------------------------------
 # Text cleaning, ligature normalization, and PUA Symbol recovery
@@ -981,7 +993,7 @@ def _classify_pdf_line(seg: LineSegment, body_fs: float, in_references: bool) ->
             and 6 <= len(txt) <= 85
             and not txt.endswith((".", ",", ";", ":"))
             and not txt.startswith(("Abstract", "Index Terms", "Keywords", "("))
-            and not any(w in txt for w in ("Top view", "Front view", "Electroadhesive foot", "Voltage"))
+            and not any(w in txt for w in ("Top view", "Front view"))
         ):
             return "heading"
         if (
@@ -1118,137 +1130,138 @@ def parse_pdf_to_raw_elements(pdf_path: Path, password: str = "") -> dict[str, A
     pages_raw_spans: list[list[Span]] = []
     pages_img_boxes: list[list[list[float]]] = []
     page_dims: list[tuple[float, float]] = []
+    backend_used = False
+    open_errors: list[dict[str, Any]] = []
 
     if has_fitz:
-        import fitz  # type: ignore
-
         backend = "pymupdf_fitz"
+        doc = None
         try:
+            import fitz  # type: ignore
+
             doc = fitz.open(str(pdf_path))
         except Exception as exc:
-            return {
-                "status": "failed",
-                "backend": backend,
-                "title": pdf_path.stem,
-                "page_count": 0,
-                "page_map": [],
-                "raw_sections": [],
-                "raw_paragraphs": [],
-                "figures_and_tables": [],
-                "warnings": [{"code": "pdf_open_error", "severity": "high", "detail": f"{type(exc).__name__}: {exc}"}],
-            }
-        if doc.is_encrypted:
-            ok = doc.authenticate(password or "")
-            if not ok:
-                warnings.append({
-                    "code": "encrypted_or_restricted_pdf",
-                    "severity": "high",
-                    "detail": "PDF is encrypted and could not be unlocked with empty/provided password.",
-                })
-                return {
-                    "status": "failed",
-                    "backend": backend,
-                    "title": pdf_path.stem,
-                    "page_count": len(doc),
-                    "page_map": [],
-                    "raw_sections": [],
-                    "raw_paragraphs": [],
-                    "figures_and_tables": [],
-                    "warnings": warnings,
-                }
-        total_pages = len(doc)
-        for page in doc:
-            rect = page.rect
-            page_dims.append((float(rect.width), float(rect.height)))
-            sp, imgs, err = _extract_page_spans_fitz(page)
-            if err:
-                warnings.append({"code": "page_extract_error", "severity": "medium", "pdf_page": page.number + 1, "detail": err})
-            pages_raw_spans.append(sp)
-            pages_img_boxes.append(imgs)
-    elif has_pypdf:
-        import pypdf  # type: ignore
+            open_errors.append({"code": "pdf_open_error", "severity": "medium", "backend": backend, "detail": f"{type(exc).__name__}: {exc}"})
+            doc = None
 
-        backend = "pypdf_layout_visitor"
-        try:
-            reader = pypdf.PdfReader(str(pdf_path))
-        except Exception as exc:
-            return {
-                "status": "failed",
-                "backend": backend,
-                "title": pdf_path.stem,
-                "page_count": 0,
-                "page_map": [],
-                "raw_sections": [],
-                "raw_paragraphs": [],
-                "figures_and_tables": [],
-                "warnings": [{"code": "pdf_open_error", "severity": "high", "detail": f"{type(exc).__name__}: {exc}"}],
-            }
-        total_pages = len(reader.pages)
-        if reader.is_encrypted:
-            try:
-                res = reader.decrypt(password or "")
-                if res == 0:
+        if doc is not None:
+            if doc.is_encrypted:
+                ok = doc.authenticate(password or "")
+                if not ok:
                     warnings.append({
                         "code": "encrypted_or_restricted_pdf",
                         "severity": "high",
-                        "detail": "PDF is password-encrypted and decryption returned 0.",
+                        "detail": "PDF is encrypted and could not be unlocked with empty/provided password.",
                     })
                     return {
                         "status": "failed",
                         "backend": backend,
                         "title": pdf_path.stem,
-                        "page_count": total_pages,
+                        "page_count": len(doc),
                         "page_map": [],
                         "raw_sections": [],
                         "raw_paragraphs": [],
                         "figures_and_tables": [],
                         "warnings": warnings,
                     }
-            except Exception as exc:
-                warnings.append({
-                    "code": "encrypted_or_restricted_pdf",
-                    "severity": "high",
-                    "detail": f"Encrypted PDF could not be decrypted in current runtime: {type(exc).__name__}: {exc}",
-                })
-                return {
-                    "status": "failed",
-                    "backend": backend,
-                    "title": pdf_path.stem,
-                    "page_count": total_pages,
-                    "page_map": [],
-                    "raw_sections": [],
-                    "raw_paragraphs": [],
-                    "figures_and_tables": [],
-                    "warnings": warnings,
-                }
-        for pidx, page in enumerate(reader.pages):
-            mb = page.mediabox
-            pw, ph = float(mb.width), float(mb.height)
-            page_dims.append((pw, ph))
-            sp, imgs, err = _extract_page_spans_pypdf(page, pw, ph)
-            if err:
-                is_crypto = "cryptography" in err or "DependencyError" in err
-                warnings.append({
-                    "code": "encrypted_or_restricted_pdf" if is_crypto else "page_extract_error",
-                    "severity": "high" if is_crypto else "medium",
-                    "pdf_page": pidx + 1,
-                    "detail": err,
-                })
-                if is_crypto:
+            for page in doc:
+                rect = page.rect
+                page_dims.append((float(rect.width), float(rect.height)))
+                sp, imgs, err = _extract_page_spans_fitz(page)
+                if err:
+                    warnings.append({"code": "page_extract_error", "severity": "medium", "pdf_page": page.number + 1, "detail": err})
+                pages_raw_spans.append(sp)
+                pages_img_boxes.append(imgs)
+            backend_used = True
+
+    if not backend_used and has_pypdf:
+        backend = "pypdf_layout_visitor"
+        reader = None
+        try:
+            import pypdf  # type: ignore
+
+            reader = pypdf.PdfReader(str(pdf_path))
+        except Exception as exc:
+            open_errors.append({"code": "pdf_open_error", "severity": "medium", "backend": backend, "detail": f"{type(exc).__name__}: {exc}"})
+            reader = None
+
+        if reader is not None:
+            if reader.is_encrypted:
+                try:
+                    res = reader.decrypt(password or "")
+                    if res == 0:
+                        warnings.append({
+                            "code": "encrypted_or_restricted_pdf",
+                            "severity": "high",
+                            "detail": "PDF is password-encrypted and decryption returned 0.",
+                        })
+                        return {
+                            "status": "failed",
+                            "backend": backend,
+                            "title": pdf_path.stem,
+                            "page_count": 0,
+                            "page_map": [],
+                            "raw_sections": [],
+                            "raw_paragraphs": [],
+                            "figures_and_tables": [],
+                            "warnings": warnings,
+                        }
+                except Exception as exc:
+                    warnings.append({
+                        "code": "encrypted_or_restricted_pdf",
+                        "severity": "high",
+                        "detail": f"Encrypted PDF could not be decrypted in current runtime: {type(exc).__name__}: {exc}",
+                    })
                     return {
                         "status": "failed",
                         "backend": backend,
                         "title": pdf_path.stem,
-                        "page_count": total_pages,
+                        "page_count": 0,
                         "page_map": [],
                         "raw_sections": [],
                         "raw_paragraphs": [],
                         "figures_and_tables": [],
                         "warnings": warnings,
                     }
-            pages_raw_spans.append(sp)
-            pages_img_boxes.append(imgs)
-    elif pdftotext_bin:
+            try:
+                total_pages = len(reader.pages)
+                pages_iter = list(reader.pages)
+            except Exception as exc:
+                open_errors.append({"code": "pdf_open_error", "severity": "medium", "backend": backend, "detail": f"{type(exc).__name__}: {exc}"})
+                total_pages = 0
+                pages_iter = []
+
+            if pages_iter:
+                for pidx, page in enumerate(pages_iter):
+                    mb = page.mediabox
+                    pw, ph = float(mb.width), float(mb.height)
+                    page_dims.append((pw, ph))
+                    sp, imgs, err = _extract_page_spans_pypdf(page, pw, ph)
+                    if err:
+                        is_crypto = "cryptography" in err or "DependencyError" in err
+                        warnings.append({
+                            "code": "encrypted_or_restricted_pdf" if is_crypto else "page_extract_error",
+                            "severity": "high" if is_crypto else "medium",
+                            "pdf_page": pidx + 1,
+                            "detail": err,
+                        })
+                        if is_crypto:
+                            return {
+                                "status": "failed",
+                                "backend": backend,
+                                "title": pdf_path.stem,
+                                "page_count": total_pages,
+                                "page_map": [],
+                                "raw_sections": [],
+                                "raw_paragraphs": [],
+                                "figures_and_tables": [],
+                                "warnings": warnings,
+                            }
+                    pages_raw_spans.append(sp)
+                    pages_img_boxes.append(imgs)
+                backend_used = True
+
+    if not backend_used and pdftotext_bin:
         backend = "poppler_pdftotext_cli"
         proc = subprocess.run(
             [pdftotext_bin, "-enc", "UTF-8", str(pdf_path), "-"],
@@ -1259,22 +1272,31 @@ def parse_pdf_to_raw_elements(pdf_path: Path, password: str = "") -> dict[str, A
             check=False,
         )
         if proc.returncode != 0:
+            open_errors.append({"code": "pdftotext_failed", "severity": "high", "backend": backend, "detail": proc.stderr.strip()})
+        else:
+            pages_txt = proc.stdout.split("\f")
+            if pages_txt and not pages_txt[-1].strip():
+                pages_txt.pop()
+            fb_res = _parse_plain_text_pages_fallback(pdf_path.stem, pages_txt, backend)
+            if open_errors:
+                fb_res["warnings"] = open_errors + (fb_res.get("warnings") or [])
+            return fb_res
+
+    if not backend_used:
+        if open_errors:
+            for oe in open_errors:
+                oe["severity"] = "high"
             return {
                 "status": "failed",
-                "backend": backend,
+                "backend": open_errors[-1].get("backend", "none"),
                 "title": pdf_path.stem,
                 "page_count": 0,
                 "page_map": [],
                 "raw_sections": [],
                 "raw_paragraphs": [],
                 "figures_and_tables": [],
-                "warnings": [{"code": "pdftotext_failed", "severity": "high", "detail": proc.stderr.strip()}],
+                "warnings": open_errors,
             }
-        pages_txt = proc.stdout.split("\f")
-        if pages_txt and not pages_txt[-1].strip():
-            pages_txt.pop()
-        return _parse_plain_text_pages_fallback(pdf_path.stem, pages_txt, backend)
-    else:
         return {
             "status": "failed",
             "backend": "none",
@@ -1290,6 +1312,12 @@ def parse_pdf_to_raw_elements(pdf_path: Path, password: str = "") -> dict[str, A
                 "detail": "Neither fitz (PyMuPDF), pypdf, nor pdftotext CLI is available to read binary PDF.",
             }],
         }
+
+    if open_errors:
+        for oe in open_errors:
+            oe["code"] = "pdf_backend_fallback"
+            oe["severity"] = "info"
+        warnings.extend(open_errors)
 
     pages_segments = [_merge_spans_to_line_segments(sp_list, page_dims[i][0]) for i, sp_list in enumerate(pages_raw_spans)]
     all_fs = [
@@ -1691,10 +1719,15 @@ def _parse_plain_text_pages_fallback(title: str, pages_txt: list[str], backend: 
     raw_sections: list[dict[str, Any]] = []
     raw_paragraphs: list[dict[str, Any]] = []
     figures_and_tables: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
+    scanned_pages: list[int] = []
     cur_sec: int | None = None
 
     for pidx, ptxt in enumerate(pages_txt):
         pdf_page = pidx + 1
+        if len(ptxt.strip()) < 40:
+            scanned_pages.append(pdf_page)
+            continue
         blocks = re.split(r"\n\s*\n", ptxt)
         for blk in blocks:
             lines = [clean_scientific_text(ln)[0] for ln in blk.splitlines() if ln.strip()]
@@ -1748,8 +1781,37 @@ def _parse_plain_text_pages_fallback(title: str, pages_txt: list[str], backend: 
                     "text": joined,
                 })
 
+    if scanned_pages:
+        warnings.append({
+            "code": "scanned_or_no_text_layer",
+            "severity": "high",
+            "pdf_pages": scanned_pages,
+            "detail": f"{len(scanned_pages)} page(s) lack extractable text in pdftotext output.",
+        })
+    unparsed_tabs = [ft["anchor_id"] for ft in figures_and_tables if ft["kind"] == "table" and not ft["rows"]]
+    if unparsed_tabs:
+        warnings.append({
+            "code": "unparsed_table_in_plaintext_pdf",
+            "severity": "medium",
+            "anchor_ids": unparsed_tabs,
+            "detail": "Plain-text pdftotext fallback captured table caption(s) without structured cell rows.",
+        })
+    if not raw_paragraphs and not warnings:
+        warnings.append({
+            "code": "empty_or_no_content",
+            "severity": "high",
+            "detail": "No extractable body paragraphs found in PDF.",
+        })
+
+    if not raw_paragraphs:
+        status = "failed"
+    elif scanned_pages or unparsed_tabs:
+        status = "partial"
+    else:
+        status = "completed"
+
     return {
-        "status": "completed" if raw_paragraphs else "failed",
+        "status": status,
         "backend": backend,
         "title": title,
         "page_count": len(pages_txt),
@@ -1757,7 +1819,7 @@ def _parse_plain_text_pages_fallback(title: str, pages_txt: list[str], backend: 
         "raw_sections": raw_sections,
         "raw_paragraphs": raw_paragraphs,
         "figures_and_tables": figures_and_tables,
-        "warnings": [],
+        "warnings": warnings,
     }
 
 
@@ -1766,8 +1828,15 @@ def _parse_plain_text_pages_fallback(title: str, pages_txt: list[str], backend: 
 # ---------------------------------------------------------------------------
 
 def parse_markdown_or_text(path: Path, is_markdown: bool) -> dict[str, Any]:
-    text = path.read_text(encoding="utf-8-sig", errors="replace")
+    text, bad_chars = read_text_loss_checked(path)
     lines = text.splitlines()
+    warnings: list[dict[str, Any]] = []
+    if bad_chars > 0:
+        warnings.append({
+            "code": "decoding_loss",
+            "severity": "medium",
+            "detail": f"Replaced {bad_chars} malformed UTF-8 byte sequence(s) while reading '{path.name}'.",
+        })
 
     doc_title = path.stem
     raw_sections: list[dict[str, Any]] = []
@@ -1981,6 +2050,13 @@ def parse_markdown_or_text(path: Path, is_markdown: bool) -> dict[str, Any]:
             "aliases": normalize_figure_or_table_aliases(aid, pending_table_caption[0], "table"),
         })
 
+    if not raw_paragraphs:
+        warnings.append({
+            "code": "empty_or_no_content",
+            "severity": "high",
+            "detail": f"No body paragraphs extracted from '{path.name}'.",
+        })
+
     return {
         "status": "completed" if raw_paragraphs else "failed",
         "backend": "markdown_native" if is_markdown else "plaintext_native",
@@ -1990,7 +2066,7 @@ def parse_markdown_or_text(path: Path, is_markdown: bool) -> dict[str, Any]:
         "raw_sections": raw_sections,
         "raw_paragraphs": raw_paragraphs,
         "figures_and_tables": figures_and_tables,
-        "warnings": [],
+        "warnings": warnings,
     }
 
 
@@ -2004,10 +2080,18 @@ def _xml_elem_text(elem: ET.Element) -> str:
 
 def parse_jats_xml(path: Path) -> dict[str, Any]:
     """Parse JATS / NLM XML scientific articles while preserving native XML `@id` anchors."""
-    content = path.read_text(encoding="utf-8-sig", errors="replace")
+    content, bad_chars = read_text_loss_checked(path)
+    warnings: list[dict[str, Any]] = []
+    if bad_chars > 0:
+        warnings.append({
+            "code": "decoding_loss",
+            "severity": "medium",
+            "detail": f"Replaced {bad_chars} malformed UTF-8 byte sequence(s) while reading '{path.name}'.",
+        })
     try:
         root = ET.fromstring(content)
     except ET.ParseError as exc:
+        warnings.append({"code": "xml_parse_error", "severity": "high", "detail": str(exc)})
         return {
             "status": "failed",
             "backend": "jats_xml_native",
@@ -2017,7 +2101,7 @@ def parse_jats_xml(path: Path) -> dict[str, Any]:
             "raw_sections": [],
             "raw_paragraphs": [],
             "figures_and_tables": [],
-            "warnings": [{"code": "xml_parse_error", "severity": "high", "detail": str(exc)}],
+            "warnings": warnings,
         }
 
     doc_title = path.stem
@@ -2117,22 +2201,36 @@ def parse_jats_xml(path: Path) -> dict[str, Any]:
             else:
                 _walk_sec(top, 1, "Abstract")
         elif ttag == "body":
+            body_unsec_idx: int | None = None
             for c in top:
                 ct = _strip_xml_ns(c.tag)
                 if ct == "sec":
+                    body_unsec_idx = None
                     _walk_sec(c, 1)
                 elif ct == "p":
-                    if not raw_sections:
-                        raw_sections.append({"title": "Introduction", "level_hint": 1, "is_front_matter": False})
+                    ptxt = _xml_elem_text(c)
+                    if not ptxt:
+                        continue
+                    if body_unsec_idx is None:
+                        sec_label = "Body Continuation" if raw_sections else "Introduction"
+                        raw_sections.append({"title": sec_label, "level_hint": 1, "is_front_matter": False})
+                        body_unsec_idx = len(raw_sections) - 1
                     raw_paragraphs.append({
-                        "sec_idx": len(raw_sections) - 1,
+                        "sec_idx": body_unsec_idx,
                         "source_id": c.attrib.get("id") or None,
-                        "text": _xml_elem_text(c),
+                        "text": ptxt,
                     })
                 elif ct == "fig":
                     _handle_fig_or_table(c, "figure")
                 elif ct == "table-wrap":
                     _handle_fig_or_table(c, "table")
+
+    if not raw_paragraphs:
+        warnings.append({
+            "code": "empty_or_no_content",
+            "severity": "high",
+            "detail": f"No body paragraphs extracted from '{path.name}'.",
+        })
 
     return {
         "status": "completed" if raw_paragraphs else "failed",
@@ -2143,13 +2241,20 @@ def parse_jats_xml(path: Path) -> dict[str, Any]:
         "raw_sections": raw_sections,
         "raw_paragraphs": raw_paragraphs,
         "figures_and_tables": figures_and_tables,
-        "warnings": [],
+        "warnings": warnings,
     }
 
 
 def parse_latex(path: Path) -> dict[str, Any]:
     """Parse LaTeX `.tex` manuscript preserving native section hierarchy, labels, and tables."""
-    raw = path.read_text(encoding="utf-8-sig", errors="replace")
+    raw, bad_chars = read_text_loss_checked(path)
+    warnings: list[dict[str, Any]] = []
+    if bad_chars > 0:
+        warnings.append({
+            "code": "decoding_loss",
+            "severity": "medium",
+            "detail": f"Replaced {bad_chars} malformed UTF-8 byte sequence(s) while reading '{path.name}'.",
+        })
     lines = raw.splitlines()
     # Strip pure comments while keeping line numbers aligned
     cleaned_lines = [re.sub(r"(?<!\\)%.*$", "", ln) for ln in lines]
@@ -2193,6 +2298,52 @@ def parse_latex(path: Path) -> dict[str, Any]:
             "text": txt,
         })
 
+    def _finalize_tex_env(env_name: str, buf: list[str], start_ln: int, end_ln: int) -> None:
+        nonlocal cur_sec
+        blk = "\n".join(buf)
+        if env_name == "abstract":
+            body = re.sub(r"\\(?:begin|end)\{abstract\}", "", blk).strip()
+            body = re.sub(r"\s+", " ", body)
+            raw_sections.append({"title": "Abstract", "level_hint": 1, "line_start": start_ln, "is_front_matter": False})
+            cur_sec = len(raw_sections) - 1
+            if body:
+                raw_paragraphs.append({"sec_idx": cur_sec, "line_start": start_ln, "line_end": end_ln, "text": body})
+        elif env_name in {"figure", "figure*", "table", "table*"}:
+            kind = "table" if env_name.startswith("table") else "figure"
+            m_cap = re.search(r"\\caption(?:\[[^\]]*\])?\{([^}]+)\}", blk)
+            m_lbl = re.search(r"\\label\{([^}]+)\}", blk)
+            cap = m_cap.group(1).strip() if m_cap else f"{kind.capitalize()} (L{start_ln})"
+            src_id = m_lbl.group(1).strip() if m_lbl else None
+            cnt = sum(1 for x in figures_and_tables if x["kind"] == kind) + 1
+            aid = f"{'TAB' if kind == 'table' else 'FIG'}-{cnt:03d}"
+            rows: list[list[str]] = []
+            if kind == "table":
+                m_tab = re.search(r"\\begin\{tabular\}\{[^}]*\}(.*?)\\end\{tabular\}", blk, re.DOTALL)
+                if m_tab:
+                    for r_raw in m_tab.group(1).split("\\\\"):
+                        r_clean = re.sub(r"\\(?:hline|toprule|midrule|bottomrule|cline\{[^}]+\})", "", r_raw).strip()
+                        if "&" in r_clean:
+                            rows.append([c.strip() for c in r_clean.split("&")])
+            prefix = f"Table {cnt}: " if (kind == "table" and not cap.lower().startswith("table")) else (
+                f"Figure {cnt}: " if (kind == "figure" and not cap.lower().startswith("fig")) else ""
+            )
+            full_cap = prefix + cap
+            aliases = normalize_figure_or_table_aliases(aid, full_cap, kind)
+            if src_id:
+                aliases.append(src_id)
+            figures_and_tables.append({
+                "anchor_id": aid,
+                "source_id": src_id,
+                "kind": kind,
+                "caption": full_cap,
+                "line_start": start_ln,
+                "line_end": end_ln,
+                "locator": f"L{start_ln}-L{end_ln}",
+                "extraction_status": "extracted_table" if rows else "caption_extracted",
+                "rows": rows,
+                "aliases": aliases,
+            })
+
     for idx, ln in enumerate(cleaned_lines):
         line_no = idx + 1
         s = ln.strip()
@@ -2200,61 +2351,24 @@ def parse_latex(path: Path) -> dict[str, Any]:
         if in_env:
             env_buf.append(s)
             if f"\\end{{{in_env}}}" in s:
-                blk = "\n".join(env_buf)
-                if in_env == "abstract":
-                    body = re.sub(r"\\(?:begin|end)\{abstract\}", "", blk).strip()
-                    body = re.sub(r"\s+", " ", body)
-                    raw_sections.append({"title": "Abstract", "level_hint": 1, "line_start": env_start, "is_front_matter": False})
-                    cur_sec = len(raw_sections) - 1
-                    if body:
-                        raw_paragraphs.append({"sec_idx": cur_sec, "line_start": env_start, "line_end": line_no, "text": body})
-                elif in_env in {"figure", "figure*", "table", "table*"}:
-                    kind = "table" if in_env.startswith("table") else "figure"
-                    m_cap = re.search(r"\\caption(?:\[[^\]]*\])?\{([^}]+)\}", blk)
-                    m_lbl = re.search(r"\\label\{([^}]+)\}", blk)
-                    cap = m_cap.group(1).strip() if m_cap else f"{kind.capitalize()} (L{env_start})"
-                    src_id = m_lbl.group(1).strip() if m_lbl else None
-                    cnt = sum(1 for x in figures_and_tables if x["kind"] == kind) + 1
-                    aid = f"{'TAB' if kind == 'table' else 'FIG'}-{cnt:03d}"
-                    rows: list[list[str]] = []
-                    if kind == "table":
-                        m_tab = re.search(r"\\begin\{tabular\}\{[^}]*\}(.*?)\\end\{tabular\}", blk, re.DOTALL)
-                        if m_tab:
-                            for r_raw in m_tab.group(1).split("\\\\"):
-                                r_clean = re.sub(r"\\(?:hline|toprule|midrule|bottomrule|cline\{[^}]+\})", "", r_raw).strip()
-                                if "&" in r_clean:
-                                    rows.append([c.strip() for c in r_clean.split("&")])
-                    prefix = f"Table {cnt}: " if (kind == "table" and not cap.lower().startswith("table")) else (
-                        f"Figure {cnt}: " if (kind == "figure" and not cap.lower().startswith("fig")) else ""
-                    )
-                    full_cap = prefix + cap
-                    aliases = normalize_figure_or_table_aliases(aid, full_cap, kind)
-                    if src_id:
-                        aliases.append(src_id)
-                    figures_and_tables.append({
-                        "anchor_id": aid,
-                        "source_id": src_id,
-                        "kind": kind,
-                        "caption": full_cap,
-                        "line_start": env_start,
-                        "line_end": line_no,
-                        "locator": f"L{env_start}-L{line_no}",
-                        "extraction_status": "extracted_table" if rows else "caption_extracted",
-                        "rows": rows,
-                        "aliases": aliases,
-                    })
+                _finalize_tex_env(in_env, env_buf, env_start, line_no)
                 in_env = None
                 env_buf = []
             continue
 
+        started_env = False
         for env_name in ("abstract", "figure", "figure*", "table", "table*"):
             if f"\\begin{{{env_name}}}" in s:
                 _flush_tex_para(line_no - 1)
-                in_env = env_name
-                env_buf = [s]
-                env_start = line_no
+                if f"\\end{{{env_name}}}" in s:
+                    _finalize_tex_env(env_name, [s], line_no, line_no)
+                else:
+                    in_env = env_name
+                    env_buf = [s]
+                    env_start = line_no
+                started_env = True
                 break
-        if in_env:
+        if started_env or in_env:
             continue
 
         m_sec = sec_cmd_re.search(s)
@@ -2289,6 +2403,12 @@ def parse_latex(path: Path) -> dict[str, Any]:
         para_buf.append(s)
 
     _flush_tex_para(len(cleaned_lines))
+    if not raw_paragraphs:
+        warnings.append({
+            "code": "empty_or_no_content",
+            "severity": "high",
+            "detail": f"No body paragraphs extracted from '{path.name}'.",
+        })
     return {
         "status": "completed" if raw_paragraphs else "failed",
         "backend": "latex_native",
@@ -2298,27 +2418,44 @@ def parse_latex(path: Path) -> dict[str, Any]:
         "raw_sections": raw_sections,
         "raw_paragraphs": raw_paragraphs,
         "figures_and_tables": figures_and_tables,
-        "warnings": [],
+        "warnings": warnings,
     }
 
 
 def parse_json_input(path: Path) -> dict[str, Any]:
     """Normalize pre-extracted JSON document inputs into the unified raw elements contract."""
-    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    try:
+        data = require_dict(strict_json_read(path), "json_paper", source=path.as_posix())
+    except NotesDataError as exc:
+        return {
+            "status": "failed",
+            "backend": "json_native",
+            "title": path.stem,
+            "page_count": None,
+            "page_map": [],
+            "raw_sections": [],
+            "raw_paragraphs": [],
+            "figures_and_tables": [],
+            "warnings": [{"code": exc.code.lower(), "severity": "high", "detail": exc.message}],
+        }
+
+    meta_obj = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
     doc_title = (
-        (data.get("metadata") or {}).get("title")
+        meta_obj.get("title")
         or data.get("title")
         or path.stem
     )
     raw_sections: list[dict[str, Any]] = []
     sec_title_to_idx: dict[str, int] = {}
 
-    for s in data.get("sections", []):
-        stitle = s.get("title") or s.get("heading") or "Untitled Section"
+    for s in data.get("sections", []) if isinstance(data.get("sections"), list) else []:
+        if not isinstance(s, dict):
+            continue
+        stitle = str(s.get("title") or s.get("heading") or "Untitled Section")
         raw_sections.append({
             "title": stitle,
             "source_id": s.get("id") or s.get("section_id"),
-            "level_hint": int(s.get("level", 1)),
+            "level_hint": int(s.get("level", 1)) if str(s.get("level", 1)).isdigit() else 1,
             "pdf_page": s.get("pdf_page") or s.get("page"),
             "printed_page": s.get("printed_page"),
             "is_front_matter": False,
@@ -2326,11 +2463,13 @@ def parse_json_input(path: Path) -> dict[str, Any]:
         sec_title_to_idx[stitle] = len(raw_sections) - 1
 
     raw_paragraphs: list[dict[str, Any]] = []
-    for p in data.get("paragraphs", []):
-        ptxt = (p.get("text") or p.get("content") or "").strip()
+    for p in data.get("paragraphs", []) if isinstance(data.get("paragraphs"), list) else []:
+        if not isinstance(p, dict):
+            continue
+        ptxt = str(p.get("text") or p.get("content") or "").strip()
         if not ptxt or p.get("is_cover"):
             continue
-        st = p.get("section") or p.get("section_title") or "Front Matter"
+        st = str(p.get("section") or p.get("section_title") or "Front Matter")
         if st not in sec_title_to_idx:
             raw_sections.append({
                 "title": st,
@@ -2350,10 +2489,12 @@ def parse_json_input(path: Path) -> dict[str, Any]:
         })
 
     figures_and_tables: list[dict[str, Any]] = []
-    for t in data.get("tables", []):
+    for t in data.get("tables", []) if isinstance(data.get("tables"), list) else []:
+        if not isinstance(t, dict):
+            continue
         cnt = sum(1 for x in figures_and_tables if x["kind"] == "table") + 1
-        aid = t.get("id") or f"TAB-{cnt:03d}"
-        cap = t.get("caption") or aid
+        aid = str(t.get("id") or f"TAB-{cnt:03d}")
+        cap = str(t.get("caption") or aid)
         pp = t.get("pdf_page") or t.get("page")
         prp = t.get("printed_page")
         figures_and_tables.append({
@@ -2364,13 +2505,15 @@ def parse_json_input(path: Path) -> dict[str, Any]:
             "printed_page": prp,
             "locator": f"p.{prp or pp}" if (prp or pp) else aid,
             "extraction_status": t.get("extraction_status") or ("extracted_table" if t.get("rows") else "caption_only"),
-            "rows": t.get("rows", []),
+            "rows": t.get("rows", []) if isinstance(t.get("rows"), list) else [],
             "aliases": normalize_figure_or_table_aliases(aid, cap, "table"),
         })
-    for f in data.get("figures", []):
+    for f in data.get("figures", []) if isinstance(data.get("figures"), list) else []:
+        if not isinstance(f, dict):
+            continue
         cnt = sum(1 for x in figures_and_tables if x["kind"] == "figure") + 1
-        aid = f.get("id") or f"FIG-{cnt:03d}"
-        cap = f.get("caption") or aid
+        aid = str(f.get("id") or f"FIG-{cnt:03d}")
+        cap = str(f.get("caption") or aid)
         pp = f.get("pdf_page") or f.get("page")
         prp = f.get("printed_page")
         figures_and_tables.append({
@@ -2385,16 +2528,25 @@ def parse_json_input(path: Path) -> dict[str, Any]:
             "aliases": normalize_figure_or_table_aliases(aid, cap, "figure"),
         })
 
+    warnings_val = data.get("boundaries_and_uncertainty", data.get("skeleton_warnings", []))
+    warnings = list(warnings_val) if isinstance(warnings_val, list) else []
+    if not raw_paragraphs and not warnings:
+        warnings.append({
+            "code": "empty_or_no_content",
+            "severity": "high",
+            "detail": f"JSON input '{path.name}' contains no extractable body paragraphs (if this is case.json, pass the actual paper file).",
+        })
+
     return {
         "status": data.get("status") or ("completed" if raw_paragraphs else "failed"),
         "backend": "json_native",
-        "title": doc_title,
+        "title": str(doc_title),
         "page_count": data.get("page_count"),
-        "page_map": data.get("page_map", []),
+        "page_map": data.get("page_map", []) if isinstance(data.get("page_map"), list) else [],
         "raw_sections": raw_sections,
         "raw_paragraphs": raw_paragraphs,
         "figures_and_tables": figures_and_tables,
-        "warnings": data.get("boundaries_and_uncertainty", data.get("skeleton_warnings", [])),
+        "warnings": warnings,
     }
 
 
@@ -2696,22 +2848,20 @@ def main() -> int:
 
     in_path = Path(args.input)
     if not in_path.exists():
-        print(json.dumps({"error": f"Input file not found: {in_path}"}, ensure_ascii=False), file=sys.stderr)
+        print(strict_json_dumps({"error": f"Input file not found: {in_path}"}), file=sys.stderr)
         return 2
 
     skeleton = build_paper_skeleton(in_path, password=args.password)
 
     out_path = Path(args.out)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(skeleton, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_text(out_path, strict_json_dumps(skeleton))
 
     if args.out_md:
         md_path = Path(args.out_md)
-        md_path.parent.mkdir(parents=True, exist_ok=True)
-        md_path.write_text(render_skeleton_markdown(skeleton), encoding="utf-8")
+        atomic_write_text(md_path, render_skeleton_markdown(skeleton))
 
     print(
-        json.dumps(
+        strict_json_dumps(
             {
                 "status": skeleton["status"],
                 "source_file": skeleton["source_file"],
@@ -2721,9 +2871,7 @@ def main() -> int:
                 "stats": skeleton["stats"],
                 "out_json": out_path.as_posix(),
                 "out_md": Path(args.out_md).as_posix() if args.out_md else None,
-            },
-            ensure_ascii=False,
-            indent=2,
+            }
         )
     )
     return 0 if skeleton["status"] != "failed" else 1

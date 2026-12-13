@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "paper_metadata": {
     "source_file": "sample_paper.md",
     "title": "Electroadhesive Footpad Characterization on Glass and Acrylic (Example Only)",
@@ -17,7 +17,8 @@
         "P-0001",
         "P-0003",
         "P-0004"
-      ]
+      ],
+      "locator": "L5; L13; L17"
     },
     "data_or_specimens": [
       {
@@ -25,7 +26,8 @@
         "verification_status": "machine_verified",
         "anchors": [
           "P-0002"
-        ]
+        ],
+        "locator": "L9"
       }
     ],
     "method_and_setup": [
@@ -35,7 +37,8 @@
         "anchors": [
           "P-0002",
           "P-0003"
-        ]
+        ],
+        "locator": "L9; L13"
       }
     ],
     "validity_preconditions": [
@@ -45,16 +48,28 @@
         "anchors": [
           "P-0002",
           "P-0004"
-        ]
+        ],
+        "locator": "L9; L17"
       }
     ],
     "key_quantitative_findings": [
       {
         "statement": "At 3.2 kV DC, shear adhesion pressure reaches 15.8 kPa on dry glass and 11.4 kPa on cast acrylic; 5 Hz bipolar square-wave cuts release time from 1.95 s to 0.18 s.",
+        "preconditions": "3.2 kV DC or 5 Hz bipolar square-wave, 23 °C, 40% RH, dry float glass or cast acrylic (<55% RH)",
+        "precondition_anchors": [
+          "P-0002",
+          "P-0003",
+          "P-0004"
+        ],
+        "counterexample_or_limit": "Above 80% RH with dust contamination, surface breakdown occurs above 3.8 kV.",
+        "limit_anchors": [
+          "P-0004"
+        ],
         "verification_status": "machine_verified",
         "anchors": [
           "P-0003"
-        ]
+        ],
+        "locator": "L13"
       }
     ],
     "concrete_limitations": [
@@ -63,7 +78,8 @@
         "verification_status": "machine_verified",
         "anchors": [
           "P-0004"
-        ]
+        ],
+        "locator": "L17"
       }
     ],
     "unreported_items": [
@@ -77,6 +93,27 @@
       }
     ]
   },
+  "claim_precondition_matrix": [
+    {
+      "claim_id": "CLM-01",
+      "finding": "At 3.2 kV DC, shear adhesion pressure reaches 15.8 kPa on dry glass and 11.4 kPa on cast acrylic; 5 Hz bipolar square-wave cuts release time from 1.95 s to 0.18 s.",
+      "preconditions": "3.2 kV DC or 5 Hz bipolar square-wave, 23 °C, 40% RH, dry float glass or cast acrylic (<55% RH)",
+      "counterexample_or_limit": "Above 80% RH with dust contamination, surface breakdown occurs above 3.8 kV.",
+      "verification_status": "machine_verified",
+      "anchors": [
+        "P-0003"
+      ],
+      "locator": "L13",
+      "precondition_anchors": [
+        "P-0002",
+        "P-0003",
+        "P-0004"
+      ],
+      "limit_anchors": [
+        "P-0004"
+      ]
+    }
+  ],
   "section_summaries": [
     {
       "section_id": "SEC-001",
@@ -87,7 +124,8 @@
       "anchors": [
         "SEC-001",
         "P-0001"
-      ]
+      ],
+      "locator": "L3"
     },
     {
       "section_id": "SEC-002",
@@ -98,7 +136,8 @@
       "anchors": [
         "SEC-002",
         "P-0002"
-      ]
+      ],
+      "locator": "L7"
     },
     {
       "section_id": "SEC-003",
@@ -109,7 +148,8 @@
       "anchors": [
         "SEC-003",
         "P-0003"
-      ]
+      ],
+      "locator": "L11"
     },
     {
       "section_id": "SEC-004",
@@ -120,7 +160,8 @@
       "anchors": [
         "SEC-004",
         "P-0004"
-      ]
+      ],
+      "locator": "L15"
     }
   ],
   "knowledge_units": [
@@ -133,10 +174,12 @@
       ],
       "definition_or_claim": "Silent electrostatic clamping using 1.2 mm copper interdigital electrodes in 50 um polyimide film.",
       "conditions": "23 °C, 40% RH, float glass / cast acrylic",
+      "verification_status": "machine_verified",
       "anchors": [
         "P-0001",
         "P-0002"
-      ]
+      ],
+      "locator": "L5; L9"
     },
     {
       "unit_id": "KU-0002",
@@ -147,10 +190,12 @@
       ],
       "definition_or_claim": "Reaches 15.8 kPa on dry glass and 11.4 kPa on cast acrylic at 3.2 kV DC.",
       "conditions": "3.2 kV DC, 40% RH, n=5 trials",
+      "verification_status": "machine_verified",
       "anchors": [
         "P-0002",
         "P-0003"
-      ]
+      ],
+      "locator": "L9; L13"
     },
     {
       "unit_id": "KU-0003",
@@ -161,9 +206,11 @@
       ],
       "definition_or_claim": "Reduces detachment release time from 1.95 s (DC) to 0.18 s at 5 Hz.",
       "conditions": "5 Hz bipolar square-wave vs constant DC",
+      "verification_status": "machine_verified",
       "anchors": [
         "P-0003"
-      ]
+      ],
+      "locator": "L13"
     },
     {
       "unit_id": "KU-0004",
@@ -174,9 +221,11 @@
       ],
       "definition_or_claim": "Surface breakdown occurs above 3.8 kV when humidity exceeds 80% RH with dust.",
       "conditions": ">80% RH, dusty substrate, >3.8 kV",
+      "verification_status": "machine_verified",
       "anchors": [
         "P-0004"
-      ]
+      ],
+      "locator": "L17"
     }
   ]
 }

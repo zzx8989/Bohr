@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render structured `literature_notes.json` into reusable Markdown notes and searchable JSONL knowledge units."""
+"""Render structured `literature_notes.json` into reusable Markdown notes, comparable CSV, and JSONL knowledge units."""
 
 from __future__ import annotations
 
@@ -11,25 +11,23 @@ import argparse
 from collections import defaultdict
 import csv
 import io
-import json
 from pathlib import Path
 from typing import Any
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
 
-def build_anchor_locator_map(skeleton: dict[str, Any] | None) -> dict[str, str]:
-    loc_map: dict[str, str] = {}
-    if not skeleton:
-        return loc_map
-    for p in skeleton.get("paragraphs") or []:
-        if p.get("anchor_id") and p.get("locator"):
-            loc_map[p["anchor_id"]] = str(p["locator"])
-    for s in skeleton.get("sections") or []:
-        if s.get("section_id") and s.get("locator"):
-            loc_map[s["section_id"]] = str(s["locator"])
-    for ft in skeleton.get("figures_and_tables") or []:
-        if ft.get("anchor_id") and ft.get("locator"):
-            loc_map[ft["anchor_id"]] = str(ft["locator"])
-    return loc_map
+from notes_common import (  # noqa: E402
+    NotesDataError,
+    atomic_write_bytes,
+    atomic_write_text,
+    build_anchor_locator_map,
+    normalize_str_list,
+    require_dict,
+    strict_json_dumps,
+    strict_json_read,
+)
 
 
 def fmt_anchors(
@@ -37,7 +35,7 @@ def fmt_anchors(
     loc_hint: str | None = None,
     loc_map: dict[str, str] | None = None,
 ) -> str:
-    ancs = anchors or []
+    ancs = [str(a) for a in (anchors or []) if a is not None]
     joined = ", ".join(f"`{a}`" for a in ancs)
     if loc_hint:
         return f"{joined} ({loc_hint})"
@@ -53,46 +51,42 @@ def fmt_anchors(
 
 
 def derive_claim_precondition_matrix(notes: dict[str, Any]) -> list[dict[str, Any]]:
+    """Derive Claim-Precondition-Boundary rows without fabricating cross-anchor attribution."""
     explicit = notes.get("claim_precondition_matrix")
     if isinstance(explicit, list) and explicit:
-        return explicit
+        return [r for r in explicit if isinstance(r, dict)]
     card = notes.get("paper_card") or {}
+    if not isinstance(card, dict):
+        return []
     findings = card.get("key_quantitative_findings") or []
-    preconds = card.get("validity_preconditions") or []
-    limits = card.get("concrete_limitations") or []
-    default_precond = "; ".join(
-        str(p.get("precondition") or p.get("statement") or "")
-        for p in preconds
-        if isinstance(p, dict)
-    )
-    default_limit = "; ".join(
-        str(l.get("limitation") or l.get("statement") or "")
-        for l in limits
-        if isinstance(l, dict)
-    )
     matrix: list[dict[str, Any]] = []
     for idx, f in enumerate(findings, start=1):
         if not isinstance(f, dict):
             continue
-        matrix.append(
-            {
-                "claim_id": f.get("claim_id") or f"CLM-{idx:02d}",
-                "finding": str(f.get("statement") or f.get("summary") or ""),
-                "preconditions": str(f.get("preconditions") or f.get("conditions") or default_precond or "见论文前提条件"),
-                "counterexample_or_limit": str(f.get("counterexample_or_limit") or f.get("limitation") or default_limit or "未单列"),
-                "verification_status": str(f.get("verification_status") or "machine_verified"),
-                "anchors": f.get("anchors") or [],
-                "locator": f.get("locator") or "",
-            }
-        )
+        row: dict[str, Any] = {
+            "claim_id": f.get("claim_id") or f"CLM-{idx:02d}",
+            "finding": str(f.get("statement") or f.get("summary") or ""),
+            "preconditions": str(f.get("preconditions") or f.get("conditions") or "未单独绑定（待按条件核对）"),
+            "counterexample_or_limit": str(f.get("counterexample_or_limit") or f.get("boundary") or f.get("limitation") or "未单列"),
+            "verification_status": str(f.get("verification_status") or "machine_verified"),
+            "anchors": f.get("anchors") or [],
+            "locator": f.get("locator") or "",
+        }
+        if f.get("precondition_anchors"):
+            row["precondition_anchors"] = f["precondition_anchors"]
+        if f.get("limit_anchors"):
+            row["limit_anchors"] = f["limit_anchors"]
+        matrix.append(row)
     return matrix
 
 
 def render_comparable_card_csv(
     notes: dict[str, Any],
-    skeleton: dict[str, Any] | None = None,
+    skeletons: dict[str, Any] | list[dict[str, Any]] | None = None,
     audit: dict[str, Any] | None = None,
 ) -> str:
+    skel_list = [skeletons] if isinstance(skeletons, dict) else (list(skeletons) if skeletons else [])
+    primary_skel = skel_list[0] if skel_list else {}
     meta = notes.get("paper_metadata") or {}
     card = notes.get("paper_card") or {}
     metrics = (audit or {}).get("metrics") or {}
@@ -100,14 +94,14 @@ def render_comparable_card_csv(
     def _flatten(val: Any, key: str) -> str:
         if isinstance(val, dict):
             txt = str(val.get(key) or val.get("statement") or val.get("summary") or "")
-            anc = ",".join(val.get("anchors") or [])
+            anc = ",".join(str(x) for x in (val.get("anchors") or []))
             return f"{txt} [{anc}]" if anc else txt
         if isinstance(val, list):
             parts = []
             for item in val:
                 if isinstance(item, dict):
                     txt = str(item.get(key) or item.get("statement") or item.get("summary") or item.get("field_or_question") or "")
-                    anc = ",".join(item.get("anchors") or item.get("checked_anchors") or [])
+                    anc = ",".join(str(x) for x in (item.get("anchors") or item.get("checked_anchors") or []))
                     parts.append(f"{txt} [{anc}]" if anc else txt)
                 else:
                     parts.append(str(item))
@@ -136,9 +130,9 @@ def render_comparable_card_csv(
     )
     writer.writerow(
         [
-            meta.get("source_file") or (skeleton or {}).get("source_file") or "",
-            meta.get("title") or (skeleton or {}).get("document_title") or "",
-            meta.get("year") or "",
+            meta.get("source_file") or primary_skel.get("source_file") or "",
+            meta.get("title") or primary_skel.get("document_title") or "",
+            meta.get("year") if meta.get("year") is not None else "",
             meta.get("doi") or "",
             _flatten(card.get("research_question"), "statement"),
             _flatten(card.get("data_or_specimens"), "statement"),
@@ -157,20 +151,25 @@ def render_comparable_card_csv(
 
 def render_notes_markdown(
     notes: dict[str, Any],
-    skeleton: dict[str, Any] | None = None,
+    skeletons: dict[str, Any] | list[dict[str, Any]] | None = None,
     audit: dict[str, Any] | None = None,
 ) -> str:
+    skel_list = [skeletons] if isinstance(skeletons, dict) else (list(skeletons) if skeletons else [])
+    primary_skel = skel_list[0] if skel_list else {}
     meta = notes.get("paper_metadata") or {}
     card = notes.get("paper_card") or {}
     sec_sums = notes.get("section_summaries") or []
     kus = notes.get("knowledge_units") or []
-    loc_map = build_anchor_locator_map(skeleton)
+    loc_map = build_anchor_locator_map(skel_list)
+
+    authors_list = normalize_str_list(meta.get("authors"))
+    authors_str = ", ".join(authors_list) if authors_list else "未报告"
 
     lines: list[str] = [
-        f"# 结构化文献阅读笔记：{meta.get('title') or (skeleton or {}).get('document_title') or 'Untitled Paper'}",
+        f"# 结构化文献阅读笔记：{meta.get('title') or primary_skel.get('document_title') or 'Untitled Paper'}",
         "",
-        f"- **源文献**：`{meta.get('source_file') or (skeleton or {}).get('source_file')}`",
-        f"- **作者 / 年份**：{', '.join(meta.get('authors') or []) or '未报告'} | `{meta.get('year') or '未报告'}`",
+        f"- **源文献**：`{meta.get('source_file') or primary_skel.get('source_file')}`",
+        f"- **作者 / 年份**：{authors_str} | `{meta.get('year') if meta.get('year') is not None else '未报告'}`",
         f"- **DOI / 标识**：`{meta.get('doi') or '未报告'}`",
     ]
     if audit:
@@ -179,7 +178,7 @@ def render_notes_markdown(
             f"- **核验状态**：`{audit.get('status')}` | "
             f"核心章节覆盖 `{m.get('core_section_coverage_rate', 0)*100:.1f}%` | "
             f"锚点及数值核验 `{m.get('anchor_and_numeric_grounding_rate', 0)*100:.1f}%` | "
-            f"前提绑定率 `{m.get('precondition_binding_rate', 1.0)*100:.1f}%`"
+            f"前提绑定率 `{m.get('precondition_binding_rate', 0)*100:.1f}%`"
         )
 
     lines.extend(
@@ -229,11 +228,14 @@ def render_notes_markdown(
         pc = str(row.get("preconditions") or "").replace("|", "\\|")
         lm = str(row.get("counterexample_or_limit") or "").replace("|", "\\|")
         vs = str(row.get("verification_status") or "machine_verified")
-        anc = fmt_anchors(row.get("anchors"), row.get("locator"), loc_map)
+        combined_anc = list(dict.fromkeys([*(row.get("anchors") or []), *(row.get("precondition_anchors") or []), *(row.get("limit_anchors") or [])]))
+        anc = fmt_anchors(combined_anc, row.get("locator"), loc_map)
         lines.append(f"| `{cid}` | {fd} | {pc} | {lm} | `{vs}` | {anc} |")
 
     lines.extend(["", "## 3. 按原论文论证顺序的章节总结与承接链", ""])
     for ss in sec_sums:
+        if not isinstance(ss, dict):
+            continue
         sid = ss.get("section_id", "")
         title = ss.get("section_title", "")
         role = ss.get("argument_role", "")
@@ -258,10 +260,12 @@ def render_notes_markdown(
     )
     by_type: dict[str, list[str]] = defaultdict(list)
     for ku in kus:
+        if not isinstance(ku, dict):
+            continue
         uid = ku.get("unit_id", "")
         utype = ku.get("unit_type", "")
         cterm = str(ku.get("canonical_term", "")).replace("|", "\\|")
-        aliases = ", ".join(ku.get("aliases") or [])
+        aliases = ", ".join(normalize_str_list(ku.get("aliases")))
         term_cell = f"**{cterm}**" + (f" ({aliases})" if aliases else "")
         claim = str(ku.get("definition_or_claim", "")).replace("|", "\\|")
         conds = str(ku.get("conditions") or "见原文条件").replace("|", "\\|")
@@ -275,14 +279,25 @@ def render_notes_markdown(
         for ktype, items in sorted(by_type.items()):
             lines.append(f"- **`{ktype}`** ({len(items)}): " + " | ".join(items))
 
+    task_answers = notes.get("task_answers") or []
+    if isinstance(task_answers, list) and task_answers:
+        lines.extend(["", "## 5. 案例问题定向回答与依据", ""])
+        for idx, qa in enumerate(task_answers, start=1):
+            if not isinstance(qa, dict):
+                continue
+            anc = fmt_anchors(qa.get("anchors"), qa.get("locator"), loc_map)
+            lines.append(f"- **Q{idx}**: {qa.get('question', '')}")
+            lines.append(f"  - **回答** (`{qa.get('verification_status', 'machine_verified')}`): {qa.get('answer', '')}（依据：{anc}）")
+
     unrep = card.get("unreported_items") or []
-    lines.extend(["", "## 5. 原文未报告 / 需人工确认项", ""])
+    sec_num = 6 if (isinstance(task_answers, list) and task_answers) else 5
+    lines.extend(["", f"## {sec_num}. 原文未报告 / 需人工确认项", ""])
     if unrep:
         for u in unrep:
             if isinstance(u, dict):
                 lines.append(
                     f"- **[{u.get('status', 'not_reported')}]** `{u.get('field_or_question')}`: "
-                    f"{u.get('reason')}（已核查：`{', '.join(u.get('checked_anchors') or [])}`）"
+                    f"{u.get('reason')}（已核查：`{', '.join(str(x) for x in (u.get('checked_anchors') or []))}`）"
                 )
             else:
                 lines.append(f"- {u}")
@@ -294,49 +309,60 @@ def render_notes_markdown(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Render structured literature notes to Markdown and JSONL knowledge units.")
     parser.add_argument("--notes", required=True, help="Path to literature_notes.json.")
-    parser.add_argument("--skeleton", default=None, help="Optional path to paper_skeleton.json.")
+    parser.add_argument("--skeleton", nargs="+", default=None, help="Optional path(s) to paper_skeleton.json.")
     parser.add_argument("--audit", default=None, help="Optional path to notes_audit.json.")
     parser.add_argument("--out-md", required=True, help="Output path for literature_notes.md.")
     parser.add_argument("--out-jsonl", required=True, help="Output path for knowledge_units.jsonl.")
     parser.add_argument("--out-csv", default=None, help="Optional output path for comparable_card.csv.")
     args = parser.parse_args()
 
-    notes = json.loads(Path(args.notes).read_text(encoding="utf-8-sig"))
-    skeleton = json.loads(Path(args.skeleton).read_text(encoding="utf-8-sig")) if args.skeleton and Path(args.skeleton).exists() else None
-    audit = json.loads(Path(args.audit).read_text(encoding="utf-8-sig")) if args.audit and Path(args.audit).exists() else None
+    try:
+        notes = require_dict(strict_json_read(args.notes), "notes", source=args.notes)
+        skeletons = (
+            [require_dict(strict_json_read(sp), "skeleton", source=sp) for sp in args.skeleton]
+            if args.skeleton
+            else []
+        )
+        audit = (
+            require_dict(strict_json_read(args.audit), "audit", source=args.audit)
+            if args.audit and Path(args.audit).exists()
+            else None
+        )
+    except NotesDataError as exc:
+        print(strict_json_dumps({"status": "error", "error": exc.to_dict()}), file=sys.stderr)
+        return 1
 
-    md_text = render_notes_markdown(notes, skeleton, audit)
+    md_text = render_notes_markdown(notes, skeletons, audit)
     p_md = Path(args.out_md)
     p_jsonl = Path(args.out_jsonl)
-    p_md.parent.mkdir(parents=True, exist_ok=True)
-    p_jsonl.parent.mkdir(parents=True, exist_ok=True)
-
-    p_md.write_text(md_text, encoding="utf-8")
+    atomic_write_text(p_md, md_text)
 
     out_csv_posix = None
     if args.out_csv:
         p_csv = Path(args.out_csv)
-        p_csv.parent.mkdir(parents=True, exist_ok=True)
-        p_csv.write_bytes(render_comparable_card_csv(notes, skeleton, audit).encode("utf-8-sig"))
+        atomic_write_bytes(p_csv, render_comparable_card_csv(notes, skeletons, audit).encode("utf-8-sig"))
         out_csv_posix = p_csv.as_posix()
 
     meta = notes.get("paper_metadata") or {}
-    loc_map = build_anchor_locator_map(skeleton)
+    primary_skel = skeletons[0] if skeletons else {}
+    loc_map = build_anchor_locator_map(skeletons)
     jsonl_lines = []
     for ku in notes.get("knowledge_units") or []:
+        if not isinstance(ku, dict):
+            continue
         locs = [loc_map[a] for a in (ku.get("anchors") or []) if a in loc_map]
         row = {
-            "source_file": meta.get("source_file") or (skeleton or {}).get("source_file"),
-            "paper_title": meta.get("title") or (skeleton or {}).get("document_title"),
+            "source_file": meta.get("source_file") or primary_skel.get("source_file"),
+            "paper_title": meta.get("title") or primary_skel.get("document_title"),
             "doi": meta.get("doi"),
             "locators": locs,
             **ku,
         }
-        jsonl_lines.append(json.dumps(row, ensure_ascii=False))
-    p_jsonl.write_text("\n".join(jsonl_lines) + ("\n" if jsonl_lines else ""), encoding="utf-8")
+        jsonl_lines.append(strict_json_dumps(row, indent=None))
+    atomic_write_text(p_jsonl, "\n".join(jsonl_lines) + ("\n" if jsonl_lines else ""))
 
     print(
-        json.dumps(
+        strict_json_dumps(
             {
                 "status": "ok",
                 "section_summaries": len(notes.get("section_summaries") or []),
@@ -344,9 +370,7 @@ def main() -> int:
                 "out_md": p_md.as_posix(),
                 "out_jsonl": p_jsonl.as_posix(),
                 "out_csv": out_csv_posix,
-            },
-            ensure_ascii=False,
-            indent=2,
+            }
         )
     )
     return 0
