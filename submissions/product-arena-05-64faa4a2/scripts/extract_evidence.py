@@ -50,41 +50,40 @@ MAX_TEXT_BYTES = 512_000
 CATEGORY_KEYWORDS = {
     "method_steps": [
         "pipeline", "workflow", "step", "procedure", "algorithm", "fabrication",
-        "protocol", "preprocess", "assembly", "步骤", "流程", "制备", "搭建",
-        "工艺", "封装", "建模", "静电场", "激励", "脱附", "脉冲", "构型",
+        "protocol", "preprocess", "assembly", "calibration", "training", "inference",
+        "步骤", "流程", "制备", "搭建", "工艺", "封装", "建模", "预处理", "标定", "激励", "加载", "卸载",
     ],
     "experimental_setup": [
         "gpu", "cpu", "cuda", "pytorch", "tensorflow", "python", "os", "ubuntu",
-        "windows", "seed", "repeat", "trial", "hardware", "sensor", "rig",
-        "chamber", "humidity", "temperature", "rh", "oscilloscope", "multimeter",
-        "comsol", "solidworks", "模块", "网格", "边界条件", "后处理", "推拉力",
-        "fdm", "pla", "petg", "fpc", "力传感器", "试验台", "环境", "湿度",
-        "温度", "种子", "重复", "硬件", "版本",
+        "windows", "linux", "seed", "repeat", "trial", "replicate", "hardware",
+        "sensor", "rig", "apparatus", "instrument", "chamber", "humidity",
+        "temperature", "rh", "oscilloscope", "multimeter", "firmware",
+        "环境", "湿度", "温度", "种子", "重复", "硬件", "版本", "试验台", "仪器", "传感器", "电源",
     ],
     "parameters_and_sources": [
         "lr", "learning_rate", "batch_size", "epoch", "epochs", "dropout",
         "weight_decay", "voltage", "current", "frequency", "thickness", "spacing",
         "width", "gap", "pressure", "force", "speed", "threshold", "alpha", "beta",
+        "lambda", "radius", "area", "concentration", "flow_rate",
         "电压", "频率", "厚度", "间距", "宽度", "增益", "学习率", "批大小",
-        "介电常数", "场强", "线宽", "气隙", "压强",
+        "介电常数", "场强", "线宽", "气隙", "压强", "浓度", "速率",
     ],
     "datasets_and_splits": [
         "dataset", "split", "train", "val", "valid", "validation", "test",
-        "specimen", "substrate", "sample", "roughness", "glass", "acrylic",
-        "concrete", "数据集", "划分", "试样", "基材", "样本", "粗糙度",
-        "铜箔", "壁面", "模具", "规格", "几何", "尺寸", "外框", "盖板", "定位",
+        "specimen", "substrate", "sample", "roughness", "corpus", "benchmark_data",
+        "数据集", "划分", "试样", "基材", "样本", "粗糙度", "规格", "几何", "尺寸", "批次",
     ],
     "baselines_and_comparisons": [
         "baseline", "ablation", "compare", "comparison", "control", "benchmark",
-        "sota", "metric", "accuracy", "f1", "rmse", "mae", "adhesion", "shear",
-        "normal_force", "基线", "对照", "消融", "指标", "吸附力", "剪切力",
-        "对标", "校准", "标尺", "同量级", "对比", "核心对照", "et al",
+        "sota", "metric", "accuracy", "f1", "rmse", "mae", "auc", "bleu", "rouge",
+        "adhesion", "shear", "normal_force",
+        "基线", "对照", "消融", "指标", "对标", "对比", "评价", "统计", "et al",
     ],
     "reproducibility_and_limitations": [
         "reproduce", "reproducibility", "command", "limitation", "failure",
-        "edge_case", "constraint", "license", "url", "commit", "复现", "命令",
-        "局限", "失效", "边界", "限制", "防坑", "严禁", "拖尾", "残余",
-        "漏电", "击穿", "中毒", "粉尘", "高湿", "滞后",
+        "edge_case", "constraint", "license", "url", "commit", "repository",
+        "degradation", "breakdown", "leakage", "drift", "overfit",
+        "复现", "命令", "局限", "失效", "边界", "限制", "漏电", "击穿", "滞后", "退化",
     ],
 }
 
@@ -335,8 +334,16 @@ class EvidenceCollector:
         self.items: list[EvidenceItem] = []
         self.case_meta: dict[str, Any] = {}
         self.markers: list[dict[str, str]] = []
+        self.parse_errors: list[dict[str, str]] = []
         self.file_summaries: list[dict[str, Any]] = []
         self._counter = 0
+
+    def record_parse_error(self, rel: str, suffix: str, message: str) -> None:
+        self.parse_errors.append({"file": rel, "type": suffix, "error": message})
+        for entry in reversed(self.file_summaries):
+            if entry.get("file") == rel:
+                entry["parse_error"] = message
+                break
 
     def add(
         self,
@@ -381,13 +388,32 @@ class EvidenceCollector:
     def scan_directory(self, directory: Path) -> None:
         if not directory.exists():
             return
-        skip_names = {"task.md", "skill.md", "submission.md", "readme.md", "github_url.txt", "result.json", "evidence_inventory.json", "audit_report.json", "audit_report.md", "clarification_checklist.md"}
-        files = sorted(
+        skip_names = {
+            "task.md",
+            "skill.md",
+            "submission.md",
+            "prompt.md",
+            "instructions.md",
+            "rubric.md",
+            "github_url.txt",
+            "result.json",
+            "evidence_inventory.json",
+            "audit_report.json",
+            "audit_report.md",
+            "clarification_checklist.md",
+        }
+        candidates = sorted(
             p for p in directory.rglob("*")
-            if p.is_file() and not any(part in SKIP_DIRS for part in p.parts) and p.name.lower() not in skip_names
+            if not any(part in SKIP_DIRS for part in p.parts) and p.name.lower() not in skip_names
         )
-        for path in files:
-            self.process_file(path)
+        for path in candidates:
+            if path.is_symlink():
+                self.file_summaries.append(
+                    {"file": self.relpath(path), "type": path.suffix.lower(), "skipped": "symlink"}
+                )
+                continue
+            if path.is_file():
+                self.process_file(path)
 
     def process_file(self, path: Path) -> None:
         rel = self.relpath(path)
@@ -429,7 +455,8 @@ class EvidenceCollector:
     def _parse_case_json(self, rel: str, text: str) -> None:
         try:
             data = json.loads(text)
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as exc:
+            self.record_parse_error(rel, ".json", f"JSONDecodeError: {exc}")
             return
         if isinstance(data, dict):
             self.case_meta = {
@@ -437,22 +464,28 @@ class EvidenceCollector:
                 "output_contract": data.get("output_contract"),
                 "keys": list(data.keys()),
             }
-            for k, v in flatten_mapping(data):
-                if isinstance(v, (str, int, float, bool)) and len(str(v)) < 160:
-                    self.add(
-                        infer_category(k, "method_steps"),
-                        k,
-                        v,
-                        rel,
-                        f"json:{k}",
-                        f"{k}={v}",
-                        "case",
-                    )
+            # Only ingest explicitly declared scientific fact containers; never pollute
+            # evidence_items with Harbor task envelope metadata (budget, output_contract, etc.).
+            for fact_key in ("own_facts", "experiment_data", "experiment_config", "parameters", "scientific_facts"):
+                sub = data.get(fact_key)
+                if isinstance(sub, (dict, list)) and sub:
+                    for k, v in flatten_mapping(sub, prefix=fact_key):
+                        if isinstance(v, (str, int, float, bool)) and len(str(v)) < 160:
+                            self.add(
+                                infer_category(k, "parameters_and_sources"),
+                                k,
+                                v,
+                                rel,
+                                f"json:{k}",
+                                f"{k}={v}",
+                                "config",
+                            )
 
     def _parse_json_config(self, rel: str, text: str) -> None:
         try:
             data = json.loads(text)
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as exc:
+            self.record_parse_error(rel, ".json", f"JSONDecodeError: {exc}")
             return
         for k, v in flatten_mapping(data):
             if isinstance(v, (int, float, bool)) or (isinstance(v, str) and len(v) < 120):
@@ -467,7 +500,28 @@ class EvidenceCollector:
                 )
 
     def _parse_yaml_config(self, rel: str, text: str) -> None:
+        malformed_lines = []
+        for lineno, raw_line in enumerate(text.splitlines(), start=1):
+            cleaned = strip_yaml_comment(raw_line).rstrip()
+            if not cleaned.strip() or cleaned.strip() in {"---", "..."}:
+                continue
+            if cleaned.startswith("\t"):
+                malformed_lines.append(f"line {lineno}: tab indentation")
+            if ":" in cleaned:
+                _, vpart = cleaned.split(":", 1)
+                vpart = vpart.strip()
+                if vpart.startswith("[") and not vpart.endswith("]"):
+                    malformed_lines.append(f"line {lineno}: unclosed list bracket")
+        if malformed_lines:
+            self.record_parse_error(rel, ".yaml", f"Malformed YAML ({'; '.join(malformed_lines[:3])})")
+            return
         data = parse_yaml_lines_with_lists(text)
+        if not data and any(
+            strip_yaml_comment(ln).strip() not in {"", "---", "..."}
+            for ln in text.splitlines()
+        ):
+            self.record_parse_error(rel, ".yaml", "YAML yielded no structured key-value pairs")
+            return
         for k, v in flatten_mapping(data):
             if isinstance(v, (int, float, bool)) or (isinstance(v, str) and len(v) < 120):
                 self.add(
@@ -486,7 +540,8 @@ class EvidenceCollector:
             return
         try:
             data = tomllib.loads(text)
-        except Exception:
+        except Exception as exc:
+            self.record_parse_error(rel, ".toml", f"TOMLParseError: {exc}")
             return
         for k, v in flatten_mapping(data):
             if isinstance(v, (int, float, bool)) or (isinstance(v, str) and len(v) < 120):
@@ -539,7 +594,8 @@ class EvidenceCollector:
     def _parse_python(self, rel: str, text: str) -> None:
         try:
             tree = ast.parse(text)
-        except SyntaxError:
+        except SyntaxError as exc:
+            self.record_parse_error(rel, ".py", f"SyntaxError: {exc}")
             return
         lines = text.splitlines()
 
@@ -648,10 +704,12 @@ class EvidenceCollector:
             with path.open("r", encoding="utf-8-sig", errors="replace", newline="") as f:
                 reader = csv.DictReader(f, delimiter=delimiter)
                 if not reader.fieldnames:
+                    self.record_parse_error(rel, path.suffix.lower(), "Empty table or missing header row")
                     return
                 headers = [h.strip() for h in reader.fieldnames if h]
                 rows = list(reader)
-        except Exception:
+        except Exception as exc:
+            self.record_parse_error(rel, path.suffix.lower(), f"CSVParseError: {exc}")
             return
 
         self.add(
@@ -760,9 +818,13 @@ class EvidenceCollector:
             r"([±~]?\s*-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?:\s*(?:MV/m|kV/mm|kV|mV|V|kHz|MHz|Hz|mm|um|µm|μm|nm|cm|N|mN|kN|%|°C|℃|s|ms))?)"
         )
         prose_signal_re = re.compile(
-            r"(步骤|制备|流程|台架|传感器|对照|基线|对标|校准|标尺|失效|局限|防坑|严禁|复现|命令|"
-            r"拖尾|滞后|漏电|中毒|高湿|粉尘|模型|模块|网格|模具|铜箔|构型|"
-            r"step|fabricat|rig|sensor|baseline|limitation|failure|reproduc|comsol|solidworks|et al)",
+            r"(步骤|制备|流程|台架|仪器|传感器|对照|基线|对标|校准|失效|局限|复现|命令|"
+            r"漏电|滞后|高湿|模型|网格|构型|边界|"
+            r"\b(?:step|fabricat\w*|rig|apparatus|sensor|baseline|limitation|failure|reproduc\w*|command)\b|et al)",
+            re.IGNORECASE,
+        )
+        cmd_signal_re = re.compile(
+            r"(?:^|\b(?:run|reproduce|command)\s*[:：]\s*)(?:python3?|bash|sh|make|pytest|git\s+clone|conda|pip\s+install|uv\s+run)\s+.+",
             re.IGNORECASE,
         )
         for lineno, line in enumerate(text.splitlines(), start=1):
@@ -771,6 +833,17 @@ class EvidenceCollector:
                 continue
             if MARKER_PATTERN.search(s):
                 self.markers.append({"file": rel, "line": str(lineno), "text": s[:200]})
+            if cmd_signal_re.search(s) and len(s) <= 260:
+                self.add(
+                    "reproducibility_and_limitations",
+                    "command",
+                    s,
+                    rel,
+                    f"line:{lineno}",
+                    s,
+                    "draft",
+                    confidence="inferred_from_draft",
+                )
 
             cleaned = clean_latex_math_for_extraction(s)
             matched_kv = False
@@ -890,7 +963,11 @@ def detect_conflicts(items: list[EvidenceItem]) -> list[ConflictItem]:
     return conflicts
 
 
-def detect_gaps(items: list[EvidenceItem], markers: list[dict[str, str]]) -> list[GapItem]:
+def detect_gaps(
+    items: list[EvidenceItem],
+    markers: list[dict[str, str]],
+    parse_errors: list[dict[str, str]] | None = None,
+) -> list[GapItem]:
     cats = defaultdict(list)
     all_keys = set()
     all_text = []
@@ -926,7 +1003,11 @@ def detect_gaps(items: list[EvidenceItem], markers: list[dict[str, str]]) -> lis
             "请补充方法或实验操作分步流程，每步需包含输入条件、具体操作、输出与判定标准。",
         )
 
-    if "seed" not in all_keys and "repeat" not in joined and "重复" not in joined and "trial" not in joined:
+    has_seed_or_repeat = (
+        "seed" in all_keys
+        or bool(re.search(r"\b(seed|repeat|repeats|trials?|replicates?)\b|重复", joined))
+    )
+    if not has_seed_or_repeat:
         add_gap(
             "experimental_setup",
             "缺少随机种子或独立重复实验次数",
@@ -935,7 +1016,13 @@ def detect_gaps(items: list[EvidenceItem], markers: list[dict[str, str]]) -> lis
             "请确认实验的随机种子（计算类）或独立重复测试次数 n（物理/工程类）及统计方式。",
         )
 
-    if not any(k in joined for k in ("gpu", "cpu", "os", "ubuntu", "windows", "python", "传感器", "试验台", "电源", "rig", "sensor")):
+    has_hw_env = bool(
+        re.search(
+            r"\b(gpu|cpu|os|ubuntu|windows|linux|python|rig|sensor|apparatus|instrument)\b|传感器|试验台|电源|仪器",
+            joined,
+        )
+    )
+    if not has_hw_env:
         add_gap(
             "experimental_setup",
             "缺少软硬件平台/测试台架与环境条件说明",
@@ -962,7 +1049,11 @@ def detect_gaps(items: list[EvidenceItem], markers: list[dict[str, str]]) -> lis
             "请明确对照组/基线方法的具体版本与参数设置，并确认是否在相同预算或环境工况下对比。",
         )
 
-    if "command" not in all_keys and "python " not in joined and "git" not in joined:
+    has_repro_cmd = (
+        "command" in all_keys
+        or bool(re.search(r"\b(git|github\.com|gitlab\.com|python3?|bash|make|docker|conda|pip|uv)\b", joined))
+    )
+    if not has_repro_cmd:
         add_gap(
             "reproducibility_and_limitations",
             "缺少复现命令或开源/装置获取入口",
@@ -971,13 +1062,28 @@ def detect_gaps(items: list[EvidenceItem], markers: list[dict[str, str]]) -> lis
             "请补充可复现运行命令、代码/数据获取方式或关键装配步骤清单。",
         )
 
-    if not any(k in joined for k in ("limitation", "fail", "failure", "失效", "局限", "打滑", "击穿", "overfit")):
+    has_failure_boundary = bool(
+        re.search(
+            r"\b(limitations?|failures?|fails?|overfit\w*|degrad\w*|breakdown)\b|失效|局限|打滑|击穿",
+            joined,
+        )
+    )
+    if not has_failure_boundary:
         add_gap(
             "reproducibility_and_limitations",
             "缺少具体失效场景与适用边界",
             "medium",
             "未检测到指向具体失效条件或边界场景的限制说明。",
             "请指出方法或实验在哪些具体条件（如高湿、高粗糙度、特定分布偏移或超限负载）下会失效或精度下降。",
+        )
+
+    for pe in (parse_errors or [])[:10]:
+        add_gap(
+            "parse_error",
+            f"输入文件解析失败 ({pe['file']})",
+            "medium",
+            f"文件 `{pe['file']}` 解析异常：{pe['error']}。",
+            f"请直接核查原始文件 `{pe['file']}` 的语法或内容，并在正文中注明未能自动解析的字段。",
         )
 
     for m in markers[:10]:
@@ -1015,7 +1121,7 @@ def main() -> int:
         collector.scan_directory(Path(d).resolve())
 
     conflicts = detect_conflicts(collector.items)
-    gaps = detect_gaps(collector.items, collector.markers)
+    gaps = detect_gaps(collector.items, collector.markers, collector.parse_errors)
 
     coverage = {cat: 0 for cat in CATEGORY_KEYWORDS}
     for item in collector.items:
@@ -1026,6 +1132,7 @@ def main() -> int:
         "schema_version": "method-exp-evidence/v1",
         "case_meta": collector.case_meta,
         "scanned_files": collector.file_summaries,
+        "parse_errors": collector.parse_errors,
         "category_counts": coverage,
         "evidence_items": [asdict(i) for i in collector.items],
         "conflicts": [asdict(c) for c in conflicts],
@@ -1042,6 +1149,7 @@ def main() -> int:
                 "status": "ok",
                 "output": out_path.as_posix(),
                 "files_scanned": len(collector.file_summaries),
+                "parse_error_count": len(collector.parse_errors),
                 "evidence_count": len(collector.items),
                 "conflict_count": len(conflicts),
                 "gap_count": len(gaps),

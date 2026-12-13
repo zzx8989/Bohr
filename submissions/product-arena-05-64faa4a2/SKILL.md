@@ -48,6 +48,7 @@ description: >-
 ## 4. 标准执行流程（Closed-Loop Workflow）
 
 > **核心铁律**：先抽取事实与冲突，再撰写/改写正文，最后跑脚本做数值与要素审计；**绝不为行文顺畅脑补未出现在原始材料中的数值、版本号或实验结论**。
+> **预算守卫（64 轮上限）**：直接按下方命令执行脚本，**严禁阅读 `scripts/*.py` 源码**浪费上下文与轮次；完成核验（`status=pass` 或仅剩显式人工确认项）并写出 `/app/output/result.json` 后立即结束。
 
 ### 步骤 1：盘点输入与读取契约
 1. 若存在 `/input/case.json` 和 `task.md`，先完整读取，确认：`case_id`、体裁/受众/语言（中文或英文）、目标格式（Markdown 或 LaTeX）、`output_contract` 字段要求与材料所在目录。
@@ -107,12 +108,12 @@ python "<SKILL_DIR>/scripts/build_result_json.py" \
   --evidence /app/work/evidence_inventory.json \
   --audit /app/work/audit_report.json \
   --draft /app/output/method_and_experiments.md \
-  --audit-md /app/work/audit_report.md \
+  --audit-md /app/output/audit_report.md \
   --checklist-md /app/output/clarification_checklist.md \
   --out /app/output/result.json
 ```
 
-若发现关键输入缺失或存在未决冲突，`status` 诚实保留为 `partial`（切勿强行标 `completed`）。
+若发现关键输入缺失、文件解析异常或存在未决冲突，`build_result_json.py` 会自动将 `status` 诚实保持为 `partial`（切勿强行覆盖为 `completed`）。
 
 ---
 
@@ -121,7 +122,7 @@ python "<SKILL_DIR>/scripts/build_result_json.py" \
 | 异常情况 | 处理方式 |
 |---|---|
 | 输入目录缺少代码/配置，只有口述笔记 | 正常抽取 `draft` 证据并在 `gaps` 中提示缺少一级证据（配置/日志），所有关键参数在报告中标注需核对原文。 |
-| 配置文件语法损坏（如非标准 JSON/YAML） | 脚本安全跳过报错文件不崩溃；Agent 应直接用文本阅读工具查看该文件并在 `audit_report` 记明解析异常。 |
+| 配置文件语法损坏（如非标准 JSON/YAML/Python/空 CSV） | `extract_evidence.py` 安全跳过报错文件不崩溃，并在 `parse_errors`、`scanned_files` 与 `gaps` 中显式记录异常；`verify_alignment.py` 与 `build_result_json.py` 会透出该异常并自动降级为 `partial`，Agent 应直接查看原始文本并在正文中注明。 |
 | 存在跨文件参数冲突（`CONFLICT-xxx`） | 保留双方数值与位置，列入 `clarification_checklist.md`，`result.json` 的 `status` 设为 `partial`。 |
 | 工具缺失或某一步执行失败 | 保留已完成的部分产物，在 `result.json` 中诚实记录 `status: partial/failed` 及具体限制，严禁伪造输出。 |
 

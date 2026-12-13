@@ -12,7 +12,8 @@
 │   ├── text_norm.py                       # LaTeX 公式清洗、物理单位与 SI 等价换算公共模块
 │   ├── extract_evidence.py                # 从配置/代码/日志/CSV/草稿中抽取证据、冲突与缺口
 │   ├── verify_alignment.py                # 核验草稿六大要素覆盖、数值单位溯源与参数表一致性
-│   └── build_result_json.py               # 组装合规的 /app/output/result.json
+│   ├── build_result_json.py               # 组装合规的 /app/output/result.json
+│   └── self_test.py                       # 零依赖离线黑盒与对抗自检脚本
 ├── templates/
 │   ├── method_experiments_template.md     # Markdown 六要素可编辑稿件模板
 │   ├── method_experiments_template.tex    # LaTeX 六要素稿件模板
@@ -34,7 +35,8 @@
 以自带最小示例运行完整流程：
 
 ```bash
-python scripts/extract_evidence.py --input-dir examples/electrostatic_footpad_srtp/inputs --out /tmp/ev.json
-python scripts/verify_alignment.py --draft examples/electrostatic_footpad_srtp/sample_output_example.md --evidence /tmp/ev.json --out-json /tmp/audit.json --out-md /tmp/audit.md
-python scripts/build_result_json.py --evidence /tmp/ev.json --audit /tmp/audit.json --draft examples/electrostatic_footpad_srtp/sample_output_example.md --out /tmp/result.json
+python -B scripts/self_test.py
+python -B scripts/extract_evidence.py --input-dir examples/electrostatic_footpad_srtp/inputs --out /tmp/ev.json
+python -B scripts/verify_alignment.py --draft examples/electrostatic_footpad_srtp/sample_output_example.md --evidence /tmp/ev.json --out-json /tmp/audit.json --out-md /tmp/audit.md
+python -B scripts/build_result_json.py --evidence /tmp/ev.json --audit /tmp/audit.json --draft examples/electrostatic_footpad_srtp/sample_output_example.md --audit-md /tmp/audit.md --out /tmp/result.json
 ```

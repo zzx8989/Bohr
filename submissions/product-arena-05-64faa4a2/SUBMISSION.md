@@ -15,15 +15,15 @@
 本 Skill（`method-and-experiments-writer`）将方法与实验章节写作拆解为**先证据清单、再对齐起草、最后刚性验真与结构化封装**的闭环：
 
 1. **多源证据分层抽取（[scripts/extract_evidence.py](scripts/extract_evidence.py)）**
-   - 依据 [references/evidence_source_priority.md](references/evidence_source_priority.md) 划分证据优先级：一级真值（代码/配置/试验表格）优先于二级口述草稿；
-   - 自动给每条事实分配 `EV-xxxx` 唯一编号与精确文件行号/键位定位；
-   - 自动检测跨文件同名参数冲突（`CONFLICT-xxx`）以及随机种子、重复次数 `n`、具体失效边界与 `TBD` 缺口（`GAP-xxx`）。
-2. **六要素对齐起草与待确认清单（[templates/method_experiments_template.md](templates/method_experiments_template.md)、[templates/clarification_checklist_template.md](templates/clarification_checklist_template.md)）**
+   - 依据 [references/six_elements_rubric.md](references/six_elements_rubric.md) 划分证据优先级：一级真值（代码/配置/日志/试验表格）优先于二级口述草稿，同时严格隔离 Harbor `case.json` 任务元数据（防止 `budget`/`output_contract` 污染业务证据）；
+   - 自动给每条事实分配 `EV-xxxx` 唯一编号与精确文件行号/键位定位；损坏的 JSON/YAML/TOML/Python/空 CSV 显式记入 `parse_errors` 与 `gaps`，不静默吞错；
+   - 自动检测跨文件同名参数冲突（`CONFLICT-xxx`）以及随机种子、重复次数 `n`、复现命令、具体失效边界与 `TBD` 缺口（`GAP-xxx`）。
+2. **六要素对齐起草与待确认清单（[templates/method_experiments_template.md](templates/method_experiments_template.md)、[templates/method_experiments_template.tex](templates/method_experiments_template.tex)、[templates/clarification_checklist.md](templates/clarification_checklist.md)）**
    - 严格覆盖**方法流程、实验装置/环境、关键参数与来源定位、数据集与样本划分、基线与对照设定、可复现性与失效边界**六大要素；
-   - 对无法在一级材料中落盘的缺失项或冲突项显式保留 `[冲突: CONFLICT-xxx]` / `[待作者确认: GAP-xxx]`，严禁脑补；同时适配 [references/journal_method_styles.md](references/journal_method_styles.md) 的英文/中文学术排版规范。
+   - 对无法在一级材料中落盘的缺失项或冲突项显式保留 `[冲突: CONFLICT-xxx]` / `[待作者确认: GAP-xxx]`，严禁脑补；同时遵循 [references/harbor_contract.md](references/harbor_contract.md) 的 Harbor 目录与诚实性契约。
 3. **零容忍定量与溯源审计（[scripts/verify_alignment.py](scripts/verify_alignment.py) + [scripts/build_result_json.py](scripts/build_result_json.py)）**
-   - `verify_alignment.py` 对输出草稿执行六要素覆盖检查、带单位数值的一级证据锚点匹配、参数表来源核验与修辞警告检测；
-   - `build_result_json.py` 自动按输入 `/input/case.json` 的 `output_contract` 回填核心字段，并将 `summary`、`sources`、`target_artifact`、`fact_source_mapping`、`version_and_boundaries`、`uncertainty`、`artifacts` 写入结构化 `result.json`；当发现高危缺口或未决冲突时诚实置为 `partial`。
+   - `verify_alignment.py` 对输出草稿执行多行结构化六要素覆盖检查、带单位数值的严格 SI 溯源匹配（拒绝无单位回退）、参数表真实文件/`EV-xxxx` 来源验真与修辞警告检测；
+   - `build_result_json.py` 自动按输入 `/input/case.json` 的 `output_contract` 做类型安全回填，锁定保留键禁止 `--overrides-json` 篡改，并将 `summary`、`sources`、`target_artifact`、`fact_source_mapping`、`version_and_boundaries`、`uncertainty`、`artifacts` 写入结构化 `result.json`；当发现高危缺口、未决冲突、解析异常或未映射必填契约字段时强制诚实降级为 `partial`。
 
 ---
 
@@ -44,8 +44,19 @@
 | 引用锚点与表格核验 | `0` 个 `[EV-xxxx]` 锚点 | `35` 次 `[EV-xxxx]` 引用、`table_issues=0`、`rhetoric_warnings=0` |
 | `audit_report.status` / `result.status` | `needs_revision`（不通过） | `audit=pass`；因存在真实输入冲突诚实输出 `partial` |
 
-### 3.2 本地工程真实资料提取实测
+### 3.2 自动化对抗自检（[scripts/self_test.py](scripts/self_test.py)）
 
-对本地项目工作目录 `../srtp_pad`（包含 6 个文件，其中超限 PDF 由脚本按 `exceeds_512KB` 安全跳过，完整解析 `antigravity.md` 等可文本读取材料）运行 `extract_evidence.py`：
-- 共抽取 **49** 条分类证据（`method_steps: 8`、`experimental_setup: 6`、`parameters_and_sources: 18`、`datasets_and_splits: 6`、`baselines_and_comparisons: 8`、`reproducibility_and_limitations: 3`）；
-- 自动识别并列出 **2** 项待补缺口：`GAP-001`（缺少随机种子或独立重复实验次数 `n`）与 `GAP-002`（缺少具体失效场景与适用边界），供作者在定稿前逐条核验。
+可通过以下命令独立复现全部边界与对抗用例（零第三方依赖、离线可跑）：
+
+```bash
+python -B scripts/self_test.py
+```
+
+覆盖 9 组对抗场景：
+1. 空目录输入安全降级与缺口告警；
+2. Harbor `case.json`（含 `budget`/`output_contract`）零证据污染与零虚假冲突；
+3. 损坏 JSON/YAML/Python/空 CSV 显式记录 `parse_errors` 与 `gaps`；
+4. 项目内 `README.md` 复现命令抽取与词边界防误判（`interdigitated_comb` 不再掩盖复现缺口）；
+5. 严格带单位 SI 溯源（拒绝 `64 MPa` 匹配无单位 `64`）、反单行六要素欺骗、参数表伪造来源拦截；
+6. `build_result_json.py` Schema 标量类型填充、`--overrides-json` 保留键拦截、`--status completed` 防绕过、缺失文件 `exit 2` 报错、纯草稿 `fact_source_mapping` 保底；
+7. 最小示意示例全链路闭环与文档路径一致性检查。

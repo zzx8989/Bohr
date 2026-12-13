@@ -65,23 +65,60 @@ ABSOLUTE_CLAIM_PHRASES = [
     "outperforms all",
 ]
 
+PENDING_MARKERS = ("待确认", "待补充", "GAP-", "TBD", "TODO")
 UNCONFIRMED_MARKERS = ("待确认", "待补充", "GAP-", "CONFLICT-", "TBD", "TODO")
+
+
+def _index_si_for_items(items: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    si_index: dict[str, list[dict[str, Any]]] = {}
+    summary_stat_re = re.compile(r"\b(?:min|max|mean|std)=([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)")
+    for item in items:
+        cleaned_raw = clean_latex_math_for_extraction(
+            f"{item.get('value', '')} {item.get('raw_snippet', '')}"
+        )
+        for um in UNIT_PATTERN.finditer(cleaned_raw):
+            try:
+                uval = float(um.group(1))
+            except ValueError:
+                continue
+            cval, cunit = canonicalize_value_unit(abs(uval), um.group(2))
+            si_index.setdefault(f"{cval:.6g}|{cunit}", []).append(item)
+        unit = str(item.get("unit") or "").strip()
+        if unit:
+            val = item.get("value")
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                cval, cunit = canonicalize_value_unit(abs(float(val)), unit)
+                si_index.setdefault(f"{cval:.6g}|{cunit}", []).append(item)
+            elif isinstance(val, str):
+                for sm in summary_stat_re.finditer(val):
+                    try:
+                        sval = float(sm.group(1))
+                    except ValueError:
+                        continue
+                    cval, cunit = canonicalize_value_unit(abs(sval), unit)
+                    si_index.setdefault(f"{cval:.6g}|{cunit}", []).append(item)
+    return si_index
 
 
 def build_numeric_index(
     evidence_items: list[dict[str, Any]],
-) -> tuple[dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]], str]:
-    """Index raw numbers and canonicalized SI (value, unit) keys.
+) -> tuple[
+    dict[str, list[dict[str, Any]]],
+    dict[str, list[dict[str, Any]]],
+    dict[str, list[dict[str, Any]]],
+    str,
+]:
+    """Index dimensionless raw numbers and unit-aware canonical SI (value, unit) keys.
 
-    If primary (non-draft) items exist, index only primary items; otherwise fall back
-    to draft notes and record `provenance_mode = draft_only_needs_primary_check`.
+    If primary (non-draft, non-envelope) items exist, index only primary items;
+    otherwise fall back to draft notes and record `provenance_mode = draft_only_needs_primary_check`.
     """
-    primary_items = [x for x in evidence_items if x.get("source_kind") != "draft"]
+    primary_items = [x for x in evidence_items if x.get("source_kind") not in {"draft", "case"}]
+    draft_items = [x for x in evidence_items if x.get("source_kind") == "draft"]
     source_pool = primary_items if primary_items else evidence_items
     mode = "primary_sources" if primary_items else "draft_only_needs_primary_check"
 
     raw_index: dict[str, list[dict[str, Any]]] = {}
-    si_index: dict[str, list[dict[str, Any]]] = {}
     num_re = re.compile(r"[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?")
 
     for item in source_pool:
@@ -95,17 +132,10 @@ def build_numeric_index(
                 continue
             raw_index.setdefault(f"{val:.6g}", []).append(item)
             raw_index.setdefault(f"{abs(val):.6g}", []).append(item)
-        for um in UNIT_PATTERN.finditer(cleaned_raw):
-            try:
-                uval = float(um.group(1))
-            except ValueError:
-                continue
-            cval, cunit = canonicalize_value_unit(abs(uval), um.group(2))
-            si_index.setdefault(f"{cval:.6g}|{cunit}", []).append(item)
-        if item.get("unit") and isinstance(item.get("value"), (int, float)) and not isinstance(item.get("value"), bool):
-            cval, cunit = canonicalize_value_unit(abs(float(item["value"])), str(item["unit"]))
-            si_index.setdefault(f"{cval:.6g}|{cunit}", []).append(item)
-    return raw_index, si_index, mode
+
+    si_index = _index_si_for_items(source_pool)
+    draft_si_index = _index_si_for_items(draft_items)
+    return raw_index, si_index, draft_si_index, mode
 
 
 def lookup_numeric_matches(
@@ -118,20 +148,37 @@ def lookup_numeric_matches(
         val = float(num_str)
     except ValueError:
         return []
-    if unit:
-        cval, cunit = canonicalize_value_unit(abs(val), unit)
-        si_hits = si_index.get(f"{cval:.6g}|{cunit}", [])
-        if si_hits:
-            return si_hits
+    clean_unit = unit.strip()
+    if clean_unit and clean_unit not in {"-", "--", "N/A", "无"}:
+        cval, cunit = canonicalize_value_unit(abs(val), clean_unit)
+        return si_index.get(f"{cval:.6g}|{cunit}", [])
     return raw_index.get(f"{val:.6g}", []) or raw_index.get(f"{abs(val):.6g}", [])
 
 
 def check_six_elements(draft_text: str) -> dict[str, bool]:
-    lower = draft_text.lower()
-    return {
-        cat: any(kw.lower() in lower for kw in keywords)
-        for cat, keywords in SIX_ELEMENTS.items()
-    }
+    """Require substantive multi-line / section-level coverage (anti-1-line keyword spoofing)."""
+    non_empty = [ln.strip() for ln in draft_text.splitlines() if ln.strip()]
+    if len(non_empty) < 6:
+        return {cat: False for cat in SIX_ELEMENTS}
+
+    heading_re = re.compile(r"^(?:#{1,6}\s+.+|\\(?:sub)*section\*?\{.+\})")
+    result: dict[str, bool] = {}
+    for cat, keywords in SIX_ELEMENTS.items():
+        kws = [kw.lower() for kw in keywords]
+        heading_covered = False
+        matching_content_lines = 0
+        for idx, line in enumerate(non_empty):
+            low = line.lower()
+            is_heading = bool(heading_re.match(line))
+            if is_heading and any(kw in low for kw in kws):
+                # Require at least one non-heading body line after the heading
+                if idx + 1 < len(non_empty) and not heading_re.match(non_empty[idx + 1]):
+                    heading_covered = True
+                    break
+            elif not is_heading and any(kw in low for kw in kws):
+                matching_content_lines += 1
+        result[cat] = heading_covered or matching_content_lines >= 2
+    return result
 
 
 def extract_param_rows(draft_text: str) -> list[dict[str, str]]:
@@ -189,19 +236,24 @@ def check_unit_claims(
     draft_text: str,
     raw_index: dict[str, list[dict[str, Any]]],
     si_index: dict[str, list[dict[str, Any]]],
+    draft_si_index: dict[str, list[dict[str, Any]]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     grounded: list[dict[str, Any]] = []
     ungrounded: list[dict[str, Any]] = []
+    draft_idx = draft_si_index or {}
 
     for lineno, line in enumerate(draft_text.splitlines(), start=1):
         s = line.strip()
         if not s or s.startswith("#") or s.startswith("<!--") or s.startswith("%") or s.startswith("$$"):
             continue
-        is_marked_pending = any(tok in s for tok in UNCONFIRMED_MARKERS)
+        is_conflict_line = "CONFLICT-" in s
+        is_marked_pending = any(tok in s for tok in PENDING_MARKERS)
         cleaned = clean_latex_math_for_extraction(s)
         for m in UNIT_PATTERN.finditer(cleaned):
             num_str, unit = m.group(1), m.group(2)
             matches = lookup_numeric_matches(num_str, unit, raw_index, si_index)
+            if not matches and is_conflict_line:
+                matches = lookup_numeric_matches(num_str, unit, raw_index, draft_idx)
             entry = {
                 "line": lineno,
                 "claim": f"{num_str} {unit}",
@@ -219,8 +271,12 @@ def check_param_tables(
     rows: list[dict[str, str]],
     raw_index: dict[str, list[dict[str, Any]]],
     si_index: dict[str, list[dict[str, Any]]],
+    valid_ev_ids: set[str] | None = None,
+    valid_files: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     issues: list[dict[str, Any]] = []
+    ev_ids = valid_ev_ids or set()
+    files = valid_files or set()
     for row in rows:
         joined_keys = " ".join(row.keys())
         if not any(k in joined_keys for k in ("参数", "param", "name", "取值", "value")):
@@ -250,6 +306,20 @@ def check_param_tables(
 
         if any(tok in (val_col + " " + source_col) for tok in UNCONFIRMED_MARKERS):
             continue
+
+        if ev_ids or files:
+            cited_evs = set(re.findall(r"\bEV-\d{4}\b", source_col))
+            has_valid_ev = bool(cited_evs & ev_ids)
+            has_valid_file = any(fname and fname in source_col for fname in files)
+            if not has_valid_ev and not has_valid_file:
+                issues.append(
+                    {
+                        "line": line_no,
+                        "type": "unverified_provenance_ref",
+                        "detail": f"参数表第 {line_no} 行来源 `{source_col}` 未匹配任何已扫描文件或有效 EV 编号。",
+                    }
+                )
+                continue
 
         cleaned_val = clean_latex_math_for_extraction(val_col)
         for m in re.finditer(r"[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?", cleaned_val):
@@ -333,6 +403,11 @@ def render_markdown_report(report: dict[str, Any]) -> str:
     else:
         lines.append("- 未发现空泛套话或无数字支撑的绝对化表述。")
 
+    if report.get("parse_errors"):
+        lines.extend(["", "## 5. 输入文件解析异常", ""])
+        for pe in report["parse_errors"]:
+            lines.append(f"- `{pe.get('file')}` ({pe.get('type')}): {pe.get('error')}")
+
     return "\n".join(lines) + "\n"
 
 
@@ -349,12 +424,20 @@ def main() -> int:
     draft_text = draft_path.read_text(encoding="utf-8-sig")
     evidence_data = json.loads(evidence_path.read_text(encoding="utf-8-sig"))
     evidence_items = evidence_data.get("evidence_items", [])
+    parse_errors = evidence_data.get("parse_errors", [])
+    valid_ev_ids = {str(x.get("id")) for x in evidence_items if x.get("id")}
+    valid_files: set[str] = set()
+    for f in evidence_data.get("scanned_files", []):
+        fp = str(f.get("file") or "")
+        if fp:
+            valid_files.add(fp)
+            valid_files.add(Path(fp).name)
 
-    raw_index, si_index, provenance_mode = build_numeric_index(evidence_items)
+    raw_index, si_index, draft_si_index, provenance_mode = build_numeric_index(evidence_items)
     coverage = check_six_elements(draft_text)
-    grounded, ungrounded = check_unit_claims(draft_text, raw_index, si_index)
+    grounded, ungrounded = check_unit_claims(draft_text, raw_index, si_index, draft_si_index)
     table_rows = extract_param_rows(draft_text)
-    table_issues = check_param_tables(table_rows, raw_index, si_index)
+    table_issues = check_param_tables(table_rows, raw_index, si_index, valid_ev_ids, valid_files)
     rhetoric_warnings = check_rhetoric(draft_text)
 
     ev_citations = len(re.findall(r"\bEV-\d{4}\b", draft_text))
@@ -380,6 +463,7 @@ def main() -> int:
         "ungrounded_unit_claims": ungrounded,
         "table_issues": table_issues,
         "rhetoric_warnings": rhetoric_warnings,
+        "parse_errors": parse_errors,
     }
 
     out_json = Path(args.out_json)
