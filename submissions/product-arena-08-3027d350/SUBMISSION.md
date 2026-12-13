@@ -16,22 +16,24 @@
 
 ## 二、好作品：核心方法与使用方式
 
-1. **自适应双引擎与底层坐标碰撞修复（`scripts/parse_pdf.py`）**：
-   - 优先调用 `fitz`（PyMuPDF，启用原生 `page.find_tables()` 表格网格与高清区域裁剪），无 `fitz` 时无缝降级至纯 `pypdf` 几何坐标引擎（`cm @ tm` `visitor_text` + `/ImX Do` 图像框解析）；
-   - **新增 `pypdf 6.x` 同栏 `tm[5]` 坐标回跳碰撞修复器**：检测同栏内纵坐标向上跳回已占用行带时的偏移量并恢复单调阅读流，彻底消除双栏内段落逐词交错；
-   - **新增印刷页码单调插值与续行参考文献拼接**：分离封面/条款页并自动补全奇偶页缺失的印刷页码；将无 `[N]` 前缀的跨行/跨栏参考文献自动拼接回前一条完整文献。
+1. **自适应双引擎与底层坐标修复（`scripts/parse_pdf.py`）**：
+   - 优先调用 `fitz`（PyMuPDF，启用原生 `page.find_tables()` 表格网格与高清区域裁剪），无 `fitz` 时降级至纯 `pypdf` 几何坐标引擎（`cm @ tm` `visitor_text` + `/ImX Do` 图像框解析），空文件/损坏 PDF/缺失后端时输出结构化 `status="failed"` JSON；
+   - **修复 `pypdf 6.x` origin-call 坐标丢失与同栏 `tm[5]` 坐标回跳碰撞**：自动回填 `pypdf 6.x` 紧随空白回调中的真实 `(cm, tm)` 坐标并恢复同栏单调阅读流；
+   - **统一 `int` 印刷页码插值与续行参考文献拼接**：分离封面/条款页，插值补全奇偶页缺失的印刷页码并同步回填至所有章节、段落、表格、公式与参考文献；将无 `[N]` 前缀的跨行/跨栏参考文献自动拼接回前一条完整文献。
 2. **复杂表格还原与视觉/OCR 闭环（`scripts/parse_pdf.py` + `scripts/text_clean.py`）**：
-   - 支持 PyMuPDF 原生表格网格与纯 `pypdf` 几何列区间聚类对齐（准确保留空单元格与跨列 `colspan` 表头），同步输出 **Markdown 与保留 `colspan` 的结构化 HTML 表格**；
-   - 自动拼接跨页续表（去重续页重复表头并保留 `row_pages` 逐行页码溯源）；
-   - 对矢量转曲/图片型表格与无文字层扫描页，自动保存高清视觉裁剪 PNG（`--crop-dir`）并在存在 `tesseract` 时自动执行局部 OCR 与后处理（`--ocr-auto`），无法解析处诚实标注 `unparsed_non_text_table`，绝不编造。
-3. **原子化极速闭环与基线审计（`scripts/audit_parse.py` + `scripts/build_result_json.py`）**：
-   - `parse_pdf.py` + `audit_parse.py` + `build_result_json.py` 一步串联产出全量结构化 JSON/Markdown、与朴素 `pypdf` 的量化对照报告及兼容全格式 `output_contract` 的 Harbor `result.json`。
+   - 当环境具备 `fitz`（PyMuPDF）时优先启用原生 `find_tables()` 表格网格与高清区域裁剪；无 `fitz` 时降级至纯 `pypdf` Voronoi 列区间聚类对齐（保留空单元格与跨列 `colspan` 表头），同步输出 **Markdown 与保留 `colspan` 的结构化 HTML 表格**；
+   - 自动拼接跨页续表（去重续页重复表头、在拼接期保留 `colspan` 用于生成结构化 HTML，并在 JSON 中保存 `rows`/`merged_cells`/`html` 及 `row_pages` 逐行页码溯源）；
+   - 对矢量转曲/图片型表格与无文字层扫描页：当具备 `fitz` 或 `pdftoppm`+`PIL` 时保存高清视觉裁剪 PNG（`--crop-dir`），并在同时具备 `tesseract` 与页面渲染后端时按 `--ocr-auto`/`--ocr` 执行局部 OCR 与后处理；缺渲染/OCR 工具或无法解析处诚实标注 `unparsed_non_text_table` / `scanned_or_no_text_layer_page`，绝不编造；
+   - `text_clean.py` 仅在行级确认为 kerning 碎片时修复句点空格、仅对已知 small-caps 标题词合并拆分并保护英文复合词连字符（`non-linear` / `multi-modal` / `self-attention`）。
+3. **SSOT 契约守卫与双摘要防伪审计闭环（`scripts/contract_guard.py` + `scripts/audit_parse.py` + `scripts/build_result_json.py`）**：
+   - `parse_pdf.py` 在输出 JSON 中记录源 PDF 的 `source_sha256`；`audit_parse.py` 对正文、章节、表格、公式、图注、参考文献全量扫描真实残留值（零硬编码），并同时校验 `source_pdf_sha256` 身份绑定（`source_pdf_verified`）与输出 `parsed_sha256` 摘要（其 `audit_status` 为结构与溯源核验，不代表人工语义真值校对）；
+   - `build_result_json.py` 复用 `contract_guard.py` 校验 `output_contract`（支持递归嵌套对象、`integer`/`number`/`boolean`/`const`/`enum`、数值/长度边界、`oneOf`/`anyOf`/`allOf` 组合子、`additionalProperties: false`，遇 `$ref` 显式报错拒写），支持多 PDF/多审计文件聚合、防过期/防错配摘要验证与状态单调性守卫。
 
 ---
 
 ## 三、好效果：本地 DeepSeek Harness 真机 Bare vs Skill 对照与多论文实测
 
-以下均为本地真实科研 PDF 与官方 DeepSeek Harness（`@deepseek-ai/dsh`）同输入对照实测结果（明确标明为本地实测，非平台正式白板分）：
+以下为本地环境（`pypdf 6.13.2` 纯 Python 后端，无 `fitz` / `tesseract` / `cryptography`）实测结果（注：表中 `dsh` 真机对比与多篇真实论文样本为工程基线版实测，受限于当时版本特性与所选 PDF 样本；最新三轮 `/gpt-review` SSOT 加固已通过 `scripts/self_test.py` `18/18` 合成对抗回归验证，非平台正式白板分）：
 
 ### 1. 同输入真机 Bare DeepSeek vs 本 Skill 量化对照（10 页真实双栏论文 `Liu2013_EC_WallClimbing.pdf`）
 

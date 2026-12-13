@@ -10,11 +10,13 @@
 ├── SUBMISSION.md                             # 赛事提交说明（好任务 / 好作品 / 好效果）
 ├── README.md                                 # 使用说明、依赖矩阵与本地自检指南
 ├── scripts/
+│   ├── contract_guard.py                     # SSOT 契约校验、严格 JSON I/O、SHA-256 摘要绑定与单调状态守卫
 │   ├── probe_env.py                          # 探测 Python PDF 库、渲染与 OCR 运行能力
-│   ├── text_clean.py                         # 连字归一化、PUA Symbol 恢复、kerning 修复与去连字符
+│   ├── text_clean.py                         # 连字归一化、PUA Symbol 恢复、受控 kerning 修复与复合词去连字符
 │   ├── parse_pdf.py                          # 版面感知双栏重构、表格/公式抽取与边界诊断主引擎
-│   ├── audit_parse.py                        # 与原始 pypdf 朴素抽取基线的量化对比审计
-│   └── build_result_json.py                  # 组装 Harbor 合规的 /app/output/result.json
+│   ├── audit_parse.py                        # 与原始 pypdf 朴素抽取基线的量化对比审计（全块残留扫描）
+│   ├── build_result_json.py                  # 组装并校验 Harbor 合规的 /app/output/result.json（支持多 PDF 聚合）
+│   └── self_test.py                          # 对抗边界回归自测套件（临时目录运行，零污染）
 ├── references/
 │   ├── parsing_quality_rubric.md             # 提得全/排得对/拆得清/核得回 质量核查规范
 │   └── harbor_contract.md                    # Harbor 评测运行契约与自检清单
@@ -27,9 +29,15 @@
 ## 依赖说明
 
 - **核心依赖**：Python 3.9+，`pypdf`（纯 Python 回退后端仅需 `pypdf`；若环境已预装 PyMuPDF `fitz`，`parse_pdf.py` 会自动优先切换至 `fitz`）。
-- **可选增强**：`cryptography`（AES 加密 PDF 空密码解锁）、`pdftoppm` + `tesseract` + `Pillow`（开启 `--ocr` 时对扫描页或矢量/图片表格执行局部 OCR）。
+- **可选增强**：`cryptography`（AES 加密 PDF 空密码解锁）、`pdftoppm` + `tesseract` + `Pillow`（开启 `--ocr` 或 `--ocr-auto` 时对扫描页或矢量/图片表格执行局部 OCR）。
 
 ## 快速自检命令
+
+运行全量对抗边界自测（仅使用系统临时目录，不写入工作区）：
+
+```bash
+python -B scripts/self_test.py
+```
 
 以自带最小合成双栏 PDF 示例（纯文本脚本生成，不附带二进制 PDF）运行完整闭环：
 

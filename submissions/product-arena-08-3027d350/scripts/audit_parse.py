@@ -18,9 +18,56 @@ import sys
 from pathlib import Path
 from typing import Any
 
-_CAPTION_LINE_RE = re.compile(r"^(?:Fig(?:ure)?\.?\s*S?\d+|TABLE\s+[IVXLCDM0-9]+|Table\s+\d+|图\s*\d+|表\s*\d+)\b")
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from contract_guard import (  # noqa: E402
+    assert_safe_io_paths,
+    canonical_json_sha256,
+    compute_file_sha256,
+    dump_strict_json,
+    dump_text_atomic,
+    load_strict_json_object,
+)
+
+_CAPTION_LINE_RE = re.compile(
+    r"^(?:Fig(?:ure)?\.?\s*[SA]?\d+|TABLE\s+(?:[IVXLCDM]+|[SA]?\d+)|Table\s+(?:[IVXLCDM]+|[SA]?\d+)|图\s*[SA]?\d+|表\s*[SA]?\d+)\b"
+)
 _PUA_RE = re.compile(r"[\ue000-\uf8ff]")
 _LIG_RE = re.compile(r"[\ufb00-\ufb06\u00a0]")
+_SOFT_HYPHEN_BREAK_RE = re.compile(r"[a-z]{2}-\s*\n\s*[a-z]")
+
+
+def _iter_block_texts(parsed_doc: dict[str, Any]) -> list[str]:
+    """Collect all user-visible text strings across sections, paragraphs, tables, equations, figures, and refs."""
+    texts: list[str] = []
+    for sec in parsed_doc.get("sections", []):
+        if isinstance(sec, dict) and sec.get("title"):
+            texts.append(str(sec["title"]))
+    for para in parsed_doc.get("paragraphs", []):
+        if isinstance(para, dict) and para.get("text"):
+            texts.append(str(para["text"]))
+    for tab in parsed_doc.get("tables", []):
+        if not isinstance(tab, dict):
+            continue
+        if tab.get("caption"):
+            texts.append(str(tab["caption"]))
+        for row in tab.get("rows", []):
+            if isinstance(row, list):
+                for cell in row:
+                    if cell:
+                        texts.append(str(cell))
+    for eq in parsed_doc.get("equations", []):
+        if isinstance(eq, dict) and eq.get("text"):
+            texts.append(str(eq["text"]))
+    for fig in parsed_doc.get("figures", []):
+        if isinstance(fig, dict) and fig.get("caption"):
+            texts.append(str(fig["caption"]))
+    for ref in parsed_doc.get("references", []):
+        if isinstance(ref, dict) and ref.get("text"):
+            texts.append(str(ref["text"]))
+    return texts
 
 
 def _extract_naive_baseline(pdf_path: Path, password: str = "") -> dict[str, Any]:
@@ -72,35 +119,101 @@ def compute_audit(pdf_path: Path, parsed_doc: dict[str, Any], password: str = ""
     boundaries = parsed_doc.get("boundaries_and_uncertainty", [])
     tables = parsed_doc.get("tables", [])
 
-    extracted_tables = sum(1 for t in tables if t.get("extraction_status") == "extracted_text_table")
+    extracted_tables = sum(
+        1 for t in tables if t.get("extraction_status") in {"extracted_text_table", "extracted_fitz_table"}
+    )
     flagged_non_text_tables = sum(1 for t in tables if t.get("extraction_status") == "unparsed_non_text_table")
     ocr_tables = sum(1 for t in tables if t.get("extraction_status") == "ocr_extracted_table")
 
-    # Check residual unmapped PUA or ligatures in final paragraphs
-    body_text = "\n".join(p.get("text", "") for p in parsed_doc.get("paragraphs", []))
-    residual_pua = len(_PUA_RE.findall(body_text))
-    residual_lig = len(_LIG_RE.findall(body_text))
+    # Scan paragraphs AND all structured blocks for residual PUA, ligatures, soft-hyphens, and caption leaks
+    para_texts = [str(p.get("text", "")) for p in parsed_doc.get("paragraphs", []) if isinstance(p, dict)]
+    body_text = "\n".join(para_texts)
+    all_block_texts = _iter_block_texts(parsed_doc)
+    all_text = "\n".join(all_block_texts)
 
-    # Check every output block has valid page provenance
+    residual_pua_para = len(_PUA_RE.findall(body_text))
+    residual_lig_para = len(_LIG_RE.findall(body_text))
+    residual_pua_total = len(_PUA_RE.findall(all_text))
+    residual_lig_total = len(_LIG_RE.findall(all_text))
+    residual_hyphen_breaks = len(_SOFT_HYPHEN_BREAK_RE.findall(all_text))
+
+    residual_caption_interruptions = 0
+    for pt in para_texts:
+        lines_pt = [ln.strip() for ln in pt.splitlines() if ln.strip()]
+        for idx in range(1, len(lines_pt)):
+            if _CAPTION_LINE_RE.match(lines_pt[idx]):
+                prev = lines_pt[idx - 1]
+                if prev and prev[-1] not in ".!?。！？:：":
+                    residual_caption_interruptions += 1
+        if re.search(r"[^\.\!\?。！？:\n]\s+(?:Fig(?:ure)?\.?\s*[SA]?\d+|TABLE\s+(?:[IVXLCDM]+|[SA]?\d+))\b", pt):
+            residual_caption_interruptions += 1
+
+    # Verify source PDF identity & SHA-256 binding
+    actual_pdf_sha256: str | None = None
+    try:
+        actual_pdf_sha256 = compute_file_sha256(pdf_path)
+    except Exception:
+        actual_pdf_sha256 = None
+    parsed_source_sha256 = parsed_doc.get("source_sha256")
+    parsed_source_file = parsed_doc.get("source_file")
+    source_pdf_verified = (
+        actual_pdf_sha256 is not None
+        and isinstance(parsed_source_sha256, str)
+        and len(parsed_source_sha256) == 64
+        and parsed_source_sha256 == actual_pdf_sha256
+    )
+    if not source_pdf_verified:
+        boundaries = list(boundaries)
+        boundaries.append(
+            {
+                "kind": "source_pdf_mismatch",
+                "severity": "high",
+                "detail": (
+                    f"Source PDF '{pdf_path.name}' SHA-256 ({str(actual_pdf_sha256)[:12]}) does not match "
+                    f"parsed_document.json source_sha256 ({str(parsed_source_sha256)[:12]} / {parsed_source_file})."
+                ),
+            }
+        )
+
+    status = parsed_doc.get("status", "failed")
+    page_count = int(parsed_doc.get("page_count") or 0)
+
+    # Check every output block has valid bounded integer pdf_page provenance
     missing_provenance = 0
     for kind in ("sections", "paragraphs", "tables", "equations", "figures", "references"):
         for item in parsed_doc.get(kind, []):
-            if not item.get("pdf_page"):
+            if not isinstance(item, dict):
+                missing_provenance += 1
+                continue
+            pp = item.get("pdf_page")
+            if not isinstance(pp, int) or isinstance(pp, bool) or pp < 1 or (page_count > 0 and pp > page_count):
+                missing_provenance += 1
+                continue
+            ep = item.get("end_pdf_page")
+            if ep is not None and (not isinstance(ep, int) or isinstance(ep, bool) or ep < pp or (page_count > 0 and ep > page_count)):
                 missing_provenance += 1
 
-    status = parsed_doc.get("status", "failed")
-    audit_status = "pass" if status == "completed" and missing_provenance == 0 else (
-        "partial_with_boundaries" if status == "partial" and missing_provenance == 0 else "failed"
-    )
+    if not source_pdf_verified:
+        audit_status = "failed"
+    elif status == "completed" and missing_provenance == 0 and page_count > 0:
+        audit_status = "pass"
+    elif status == "partial" and missing_provenance == 0 and page_count > 0:
+        audit_status = "partial_with_boundaries"
+    else:
+        audit_status = "failed"
 
     return {
         "source_file": parsed_doc.get("source_file", pdf_path.name),
+        "source_pdf_sha256": actual_pdf_sha256,
+        "parsed_source_sha256": parsed_source_sha256,
+        "source_pdf_verified": source_pdf_verified,
+        "parsed_sha256": canonical_json_sha256(parsed_doc),
         "audit_status": audit_status,
         "parser_status": status,
         "backend": parsed_doc.get("backend"),
         "baseline_comparison": baseline,
         "skill_extraction_summary": {
-            "page_count": parsed_doc.get("page_count", 0),
+            "page_count": page_count,
             "sections": len(parsed_doc.get("sections", [])),
             "paragraphs": len(parsed_doc.get("paragraphs", [])),
             "tables_total": len(tables),
@@ -116,8 +229,12 @@ def compute_audit(pdf_path: Path, parsed_doc: dict[str, Any], password: str = ""
             "dehyphenations": stats.get("dehyphenations", 0),
             "pua_symbols_recovered": stats.get("pua_replaced", 0),
             "sub_super_reconstructed": stats.get("sub_super_reconstructed", 0),
-            "residual_pua_in_paragraphs": residual_pua,
-            "residual_ligatures_in_paragraphs": residual_lig,
+            "residual_pua_in_paragraphs": residual_pua_para,
+            "residual_pua_total": residual_pua_total,
+            "residual_ligatures_in_paragraphs": residual_lig_para,
+            "residual_ligatures_total": residual_lig_total,
+            "residual_hyphen_linebreaks": residual_hyphen_breaks,
+            "residual_caption_interruptions": residual_caption_interruptions,
             "items_missing_page_provenance": missing_provenance,
         },
         "boundaries_and_uncertainty": boundaries,
@@ -125,13 +242,14 @@ def compute_audit(pdf_path: Path, parsed_doc: dict[str, Any], password: str = ""
 
 
 def render_audit_md(audit: dict[str, Any]) -> str:
-    """Render audit_report.md cleanly."""
+    """Render audit_report.md cleanly without hardcoded residual metrics."""
     lines: list[str] = []
     lines.append(f"# PDF Parsing Audit Report: `{audit.get('source_file')}`\n")
     lines.append(
-        f"- **Audit Status**: `{audit.get('audit_status')}` | "
+        f"- **Audit Status (Structural & Provenance Check)**: `{audit.get('audit_status')}` | "
         f"**Parser Status**: `{audit.get('parser_status')}` | "
-        f"**Backend**: `{audit.get('backend')}`\n"
+        f"**Backend**: `{audit.get('backend')}` | "
+        f"**Source PDF Verified**: `{audit.get('source_pdf_verified')}`\n"
     )
 
     base = audit.get("baseline_comparison", {})
@@ -141,11 +259,15 @@ def render_audit_md(audit: dict[str, Any]) -> str:
     lines.append("## Baseline (`pypdf` naive) vs Skill Comparison\n")
     lines.append("| Metric | Naive Baseline | Skill Output |")
     lines.append("|---|---:|---:|")
+    res_pua = qi.get("residual_pua_total", qi.get("residual_pua_in_paragraphs", 0))
+    res_lig = qi.get("residual_ligatures_total", qi.get("residual_ligatures_in_paragraphs", 0))
+    res_hy = qi.get("residual_hyphen_linebreaks", 0)
+    res_cap = qi.get("residual_caption_interruptions", 0)
     if base.get("available"):
-        lines.append(f"| Raw PUA symbol glyphs | {base['raw_pua_chars']} | {qi['residual_pua_in_paragraphs']} (recovered: {qi['pua_symbols_recovered']}) |")
-        lines.append(f"| Ligatures / NBSP quirks | {base['raw_ligature_or_nbsp_chars']} | {qi['residual_ligatures_in_paragraphs']} |")
-        lines.append(f"| Soft-hyphen line breaks | {base['raw_hyphen_linebreaks']} | 0 (rejoined: {qi['dehyphenations']}) |")
-        lines.append(f"| Mid-sentence caption interruptions | {base['mid_sentence_caption_interruptions']} | 0 (isolated into typed blocks) |")
+        lines.append(f"| Raw PUA symbol glyphs | {base['raw_pua_chars']} | {res_pua} (recovered: {qi['pua_symbols_recovered']}) |")
+        lines.append(f"| Ligatures / NBSP quirks | {base['raw_ligature_or_nbsp_chars']} | {res_lig} |")
+        lines.append(f"| Soft-hyphen line breaks | {base['raw_hyphen_linebreaks']} | {res_hy} (rejoined: {qi['dehyphenations']}) |")
+        lines.append(f"| Mid-sentence caption interruptions | {base['mid_sentence_caption_interruptions']} | {res_cap} (isolated into typed blocks) |")
     else:
         lines.append(f"| Baseline status | failed (`{base.get('error', '')}`) | `{audit.get('parser_status')}` |")
     lines.append(f"| Running headers/footers/watermarks isolated | 0 | {qi['headers_footers_watermarks_isolated']} |")
@@ -173,17 +295,18 @@ def main() -> int:
     parser.add_argument("--password", default="", help="Optional PDF password.")
     args = parser.parse_args()
 
-    parsed_doc = json.loads(Path(args.parsed).read_text(encoding="utf-8-sig"))
-    audit = compute_audit(Path(args.pdf), parsed_doc, password=args.password)
-
+    pdf_path = Path(args.pdf)
+    parsed_path = Path(args.parsed)
     out_json = Path(args.out_json)
-    out_json.parent.mkdir(parents=True, exist_ok=True)
-    out_json.write_text(json.dumps(audit, ensure_ascii=False, indent=2), encoding="utf-8")
+    out_md = Path(args.out_md) if args.out_md else None
+    assert_safe_io_paths([pdf_path, parsed_path], [out_json, out_md])
 
-    if args.out_md:
-        out_md = Path(args.out_md)
-        out_md.parent.mkdir(parents=True, exist_ok=True)
-        out_md.write_text(render_audit_md(audit), encoding="utf-8")
+    parsed_doc = load_strict_json_object(parsed_path, label="parsed_document.json")
+    audit = compute_audit(pdf_path, parsed_doc, password=args.password)
+
+    dump_strict_json(out_json, audit)
+    if out_md is not None:
+        dump_text_atomic(out_md, render_audit_md(audit))
 
     print(json.dumps({"audit_status": audit["audit_status"], "source_file": audit["source_file"]}, ensure_ascii=False))
     return 0

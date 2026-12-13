@@ -129,15 +129,126 @@ _PUA_RE = re.compile(r"[\ue000-\uf8ff]")
 # Detect runs of >=4 single-letter tokens separated by single spaces (e.g. "o nw a l l s")
 _KERNING_RUN_RE = re.compile(r"(?:(?<![A-Za-z0-9])[A-Za-z](?: [A-Za-z]){3,}(?![A-Za-z0-9]))")
 
-# Common small English function/content words split inside kerning-corrupted spans
+# Short (<=4 char) English words that may appear split inside kerning-corrupted runs
 _COMMON_SHORT_WORDS = {
     "a", "an", "as", "at", "be", "by", "do", "for", "from", "if", "in", "is", "it",
     "of", "on", "or", "so", "the", "to", "up", "we", "and", "are", "but", "can", "had",
     "has", "not", "our", "out", "per", "see", "set", "two", "use", "via", "was", "with",
     "that", "this", "then", "than", "were", "when", "used", "into", "over", "each",
-    "both", "fig", "figure", "table", "walls", "wall", "shows", "show", "within",
-    "avoid", "applied", "membrane", "electrode", "electrodes", "voltage", "between",
+    "both", "fig", "show", "data", "line", "rate", "time", "area", "mass", "load",
 }
+
+# Known academic section-heading words frequently split by PDF small-caps fonts (e.g. "M ETHODS")
+_SMALL_CAPS_WORDS = frozenset(
+    {
+        "ABSTRACT",
+        "INTRODUCTION",
+        "BACKGROUND",
+        "METHODS",
+        "MATERIALS",
+        "RESULTS",
+        "DISCUSSION",
+        "CONCLUSION",
+        "CONCLUSIONS",
+        "REFERENCES",
+        "ACKNOWLEDGMENTS",
+        "ACKNOWLEDGEMENTS",
+        "APPENDIX",
+        "EXPERIMENTAL",
+        "EXPERIMENTS",
+        "PRINCIPLE",
+        "PRINCIPLES",
+        "FABRICATION",
+        "PROTOTYPE",
+        "EVALUATION",
+        "PERFORMANCE",
+        "ANALYSIS",
+        "MODELING",
+        "MODELLING",
+        "DESIGN",
+        "SUMMARY",
+        "OVERVIEW",
+        "SUPPLEMENTARY",
+    }
+)
+
+# Prefixes whose line-end hyphen denotes a genuine compound word rather than a soft break
+_COMPOUND_HYPHEN_PREFIXES = frozenset(
+    {
+        "additive",
+        "anti",
+        "auto",
+        "bio",
+        "co",
+        "cross",
+        "double",
+        "electro",
+        "high",
+        "inter",
+        "intra",
+        "low",
+        "meta",
+        "micro",
+        "multi",
+        "nano",
+        "non",
+        "over",
+        "post",
+        "pre",
+        "quasi",
+        "re",
+        "real",
+        "self",
+        "semi",
+        "single",
+        "sub",
+        "three",
+        "two",
+        "under",
+        "well",
+    }
+)
+
+# Standalone second-part tokens in hyphenated compounds (e.g. "evidence-\nbased", "data-\ndriven")
+_COMPOUND_HYPHEN_SUFFIXES = frozenset(
+    {
+        "assisted",
+        "aware",
+        "based",
+        "controlled",
+        "dependent",
+        "driven",
+        "fold",
+        "free",
+        "guided",
+        "independent",
+        "informed",
+        "known",
+        "level",
+        "like",
+        "made",
+        "only",
+        "oriented",
+        "powered",
+        "related",
+        "rich",
+        "scale",
+        "specific",
+        "type",
+        "wise",
+    }
+)
+
+
+def has_kerning_corruption(text: str) -> bool:
+    """Detect severe single-char spacing splits like 'o nw a l l s .F i g u r e1 C'."""
+    tokens = text.split()
+    if len(tokens) < 6:
+        return False
+    single_alpha = sum(
+        1 for tok in tokens if len(tok) == 1 and tok.isalpha() and tok not in {"a", "A", "I"}
+    )
+    return single_alpha >= 5 and (single_alpha / len(tokens)) >= 0.45
 
 
 def recover_pua_symbols(text: str) -> tuple[str, dict[str, Any]]:
@@ -177,10 +288,11 @@ def normalize_ligatures_and_spaces(text: str) -> tuple[str, int]:
 def repair_kerning_artifacts(text: str) -> tuple[str, int]:
     """Conservatively repair severe single-character kerning splits (e.g. 'F i g u r e').
 
-    Only collapses unambiguous single-letter runs when they either form a known token
-    or are surrounded by obvious kerning symptoms (e.g. '.F i g u r e' or '0 . 5').
+    Never merges legitimate standalone words/articles before uppercase acronyms (e.g. 'A GPU', 'I II')
+    and only inserts missing post-period spaces when the line exhibits kerning corruption.
     """
     repairs = 0
+    kerning_line = has_kerning_corruption(text)
 
     def _collapse_run(m: re.Match[str]) -> str:
         nonlocal repairs
@@ -192,31 +304,36 @@ def repair_kerning_artifacts(text: str) -> tuple[str, int]:
             return joined
         return segment
 
-    # Fix decimal kerning spaces like "0 . 5" -> "0.5"
-    new_text, dec_subs = re.subn(r"(?<=\d)\s*\.\s*(?=\d)", ".", text)
+    # Fix decimal kerning spaces like "0 . 5" -> "0.5" (only when whitespace actually exists)
+    new_text, dec_subs = re.subn(r"(?<=\d)(?:\s+\.\s*|\s*\.\s+)(?=\d)", ".", text)
     repairs += dec_subs
 
-    # Fix missing space after period before capitalized word in kerning lines: ".Figure" -> ". Figure"
-    new_text, dot_subs = re.subn(r"(?<=[a-z0-9])\.(?=[A-Z][a-z])", ". ", new_text)
-    repairs += dot_subs
+    # Only fix missing space after period before capitalized word on kerning-corrupted lines
+    if kerning_line:
+        new_text, dot_subs = re.subn(r"(?<=[a-z0-9])\.(?=[A-Z][a-z])", ". ", new_text)
+        repairs += dot_subs
 
     # Collapse long single-letter runs (>= 4 single letters separated by spaces)
     new_text = _KERNING_RUN_RE.sub(_collapse_run, new_text)
 
-    # Fix small-caps split spacing like "P AD", "F ABRICA TION", "M ETHODS" when uppercase only
+    # Fix known small-caps split spacing like "M ETHODS" / "F ABRICATION" without touching "A GPU" or "I II"
     def _fix_small_caps(m: re.Match[str]) -> str:
         nonlocal repairs
-        repairs += 1
-        return m.group(1) + m.group(2)
+        first, rest = m.group(1), m.group(2)
+        combined = first + rest
+        if combined in _SMALL_CAPS_WORDS:
+            repairs += 1
+            return combined
+        return m.group(0)
 
-    new_text = re.sub(r"\b([A-Z])\s+([A-Z]{2,})\b", _fix_small_caps, new_text)
+    new_text = re.sub(r"\b([A-Z])\s+([A-Z]{3,})\b", _fix_small_caps, new_text)
     # Fix spurious space before punctuation from inline superscript/ORCID icon: "Guo , Member"
     new_text = re.sub(r"\s+([,;:])", r"\1", new_text)
     return new_text, repairs
 
 
 def join_wrapped_lines(lines: list[str]) -> tuple[str, int]:
-    """Join wrapped body lines cleanly while preserving compound hyphens."""
+    """Join wrapped body lines cleanly while preserving genuine compound hyphens."""
     if not lines:
         return "", 0
     dehyphenations = 0
@@ -228,15 +345,17 @@ def join_wrapped_lines(lines: list[str]) -> tuple[str, int]:
         if not buf:
             buf = line
             continue
-        # Soft line-break hyphenation: ends with lowercase letter + "-" and next starts lowercase
-        if re.search(r"[a-z]{2}-$", buf) and re.match(r"^[a-z]", line):
-            buf = buf[:-1] + line
-            dehyphenations += 1
-        elif buf.endswith("-") and not buf.endswith("--") and re.match(r"^[a-z]", line):
-            # Could be compound like "additive-\nsubtractive" vs "di-\nelectric"
-            # Preserve hyphen if prefix is a known standalone prefix or looks like compound
-            prefix_word = buf.rstrip("-").split()[-1].lower() if buf.rstrip("-").split() else ""
-            if prefix_word in {"additive", "non", "self", "multi", "high", "low", "two", "three", "double", "single"}:
+        if buf.endswith("-") and not buf.endswith("--") and re.match(r"^[a-z]", line):
+            tail_token = buf[:-1].split()[-1] if buf[:-1].split() else ""
+            prefix_word = tail_token.lower()
+            head_m = re.match(r"^[a-z]+", line)
+            head_word = head_m.group(0).lower() if head_m else ""
+            # Preserve genuine compound hyphens (known prefixes, standalone compound suffixes, or chained hyphens)
+            if (
+                prefix_word in _COMPOUND_HYPHEN_PREFIXES
+                or head_word in _COMPOUND_HYPHEN_SUFFIXES
+                or "-" in prefix_word
+            ):
                 buf = buf + line
             else:
                 buf = buf[:-1] + line

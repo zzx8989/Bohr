@@ -34,8 +34,15 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from contract_guard import (  # noqa: E402
+    assert_safe_io_paths,
+    compute_file_sha256,
+    dump_strict_json,
+    dump_text_atomic,
+)
 from text_clean import (  # noqa: E402
     clean_scientific_text,
+    has_kerning_corruption,
     join_wrapped_lines,
 )
 
@@ -58,7 +65,11 @@ POST_REF_HEADING_RE = re.compile(
     re.IGNORECASE,
 )
 CAPTION_RE = re.compile(
-    r"^(?:(Fig(?:ure)?\.?\s*S?\d+[A-Za-z]?)|(TABLE\s+[IVXLCDM0-9]+|Table\s+\d+)|(图\s*\d+|表\s*\d+))\b"
+    r"^(?:"
+    r"(Fig(?:ure)?\.?\s*[SA]?\d+[A-Za-z]?)|"
+    r"(TABLE\s+(?:[IVXLCDM]+|[SA]?\d+[A-Za-z]?)(?:\.\d+)?|Table\s+(?:[IVXLCDM]+|[SA]?\d+[A-Za-z]?)(?:\.\d+)?)|"
+    r"(图\s*[SA]?\d+|表\s*[SA]?\d+)"
+    r")\b"
 )
 EQ_NUM_RE = re.compile(r"(?:\s|^)\((\d{1,3}[a-z]?)\)\s*$")
 REF_START_RE = re.compile(r"^(?:\[(\d{1,4})\]|(\d{1,4})\s*\.)\s+\S")
@@ -66,7 +77,7 @@ COVER_KEYWORDS = (
     "citation (version of record)",
     "open access books",
     "terms of service",
-    "use of think article",
+    "use of this article",
     "use of this article is subject",
 )
 WATERMARK_KEYWORDS = (
@@ -170,23 +181,12 @@ def _extract_page_spans_pypdf(
 ) -> tuple[list[Span], list[list[float]], str | None]:
     """Extract positioned spans using pypdf visitor_text with CTM*TM and continuation recovery."""
     spans: list[Span] = []
-    last_pos: dict[str, Any] = {"x1": 0.0, "y_pdf": page_height, "fs": 10.0, "rot": False}
+    last_pos: dict[str, Any] = {"x0": 0.0, "x1": 0.0, "y_pdf": page_height, "fs": 10.0, "rot": False}
     accumulated_len = 0
+    pending_origin_idx: int | None = None
 
     def visitor(text: str, cm: list[float], tm: list[float], font_dict: Any, font_size: float) -> None:
-        nonlocal accumulated_len
-        if not text:
-            return
-        stripped = text.strip("\r\n")
-        if not stripped:
-            return
-
-        font_name = ""
-        if font_dict:
-            try:
-                font_name = str(font_dict.get("/BaseFont", ""))
-            except Exception:
-                font_name = ""
+        nonlocal accumulated_len, pending_origin_idx
 
         is_origin_call = (
             abs(tm[4]) < 1e-6
@@ -197,10 +197,54 @@ def _extract_page_spans_pypdf(
             and abs(tm[1]) < 1e-6
         )
 
+        # pypdf 6.x often emits synthetic gap text at tm=(0,0) immediately followed by
+        # an empty-string callback carrying the true target (cm, tm) coordinates.
+        if not text:
+            if not is_origin_call and pending_origin_idx is not None:
+                mat = _mult_mat(tm, cm)
+                nx0 = float(mat[4])
+                ny_pdf = float(mat[5])
+                if abs(nx0) > 1e-6 or abs(ny_pdf) > 1e-6:
+                    sp = spans[pending_origin_idx]
+                    eff_fs = round(abs(font_size * math.hypot(mat[2], mat[3])), 2)
+                    if eff_fs < 1.5:
+                        eff_fs = sp.font_size
+                    is_rot = abs(mat[1]) > 0.25 or abs(mat[2]) > 0.25
+                    trimmed = sp.text.lstrip() or sp.text
+                    est_w = _est_text_width(trimmed, eff_fs)
+                    y_top_base = page_height - ny_pdf
+                    sp.text = trimmed
+                    sp.x0 = nx0
+                    sp.y0 = y_top_base - eff_fs * 0.85
+                    sp.y1 = max(sp.y0 + 1.0, y_top_base + eff_fs * 0.2)
+                    sp.x1 = min(page_width, nx0 + est_w)
+                    sp.font_size = eff_fs
+                    sp.is_rotated = is_rot
+                    last_pos["x0"] = nx0
+                    last_pos["x1"] = sp.x1
+                    last_pos["y_pdf"] = ny_pdf
+                    last_pos["fs"] = eff_fs
+                    last_pos["rot"] = is_rot
+                pending_origin_idx = None
+            return
+
+        stripped = text.strip("\r\n")
+        if not stripped:
+            pending_origin_idx = None
+            return
+
+        font_name = ""
+        if font_dict:
+            try:
+                font_name = str(font_dict.get("/BaseFont", ""))
+            except Exception:
+                font_name = ""
+
         if is_origin_call:
             if ("\n" in stripped and len(stripped) > 80) or (
                 accumulated_len > 150 and len(stripped) >= accumulated_len * 0.6
             ):
+                pending_origin_idx = None
                 return
             x0 = float(last_pos["x1"])
             y_pdf = float(last_pos["y_pdf"])
@@ -217,6 +261,7 @@ def _extract_page_spans_pypdf(
 
         clean_chunk = stripped.replace("\n", " ")
         if not clean_chunk.strip():
+            pending_origin_idx = None
             return
         est_w = _est_text_width(clean_chunk, eff_fs)
         y_top_base = page_height - y_pdf
@@ -242,7 +287,9 @@ def _extract_page_spans_pypdf(
                 text=clean_chunk,
             )
         )
+        pending_origin_idx = len(spans) - 1 if is_origin_call else None
         accumulated_len += len(clean_chunk)
+        last_pos["x0"] = x0
         last_pos["x1"] = x1
         last_pos["y_pdf"] = y_pdf
         last_pos["fs"] = eff_fs
@@ -345,17 +392,6 @@ def _extract_page_spans_fitz(page: Any) -> tuple[list[Span], list[list[float]], 
     except Exception as exc:
         return [], [], f"{type(exc).__name__}: {exc}"
     return spans, img_boxes, None
-
-
-def _has_kerning_corruption(text: str) -> bool:
-    """Detect severe single-char spacing splits like 'o nw a l l s .F i g u r e1 C'."""
-    tokens = text.split()
-    if len(tokens) < 6:
-        return False
-    single_alpha = sum(
-        1 for tok in tokens if len(tok) == 1 and tok.isalpha() and tok not in {"a", "A", "I"}
-    )
-    return single_alpha >= 5 and (single_alpha / len(tokens)) >= 0.45
 
 
 def _estimate_page_gutter(spans: list[Span], page_width: float) -> float | None:
@@ -486,7 +522,7 @@ def _merge_spans_to_line_segments(
                     is_rotated=any(s.is_rotated for s in grp),
                     text=cleaned,
                     raw_text=raw_text,
-                    kerning_flagged=_has_kerning_corruption(cleaned),
+                    kerning_flagged=has_kerning_corruption(cleaned),
                     pua_replaced=stats["pua_replaced"],
                     unmapped_pua=stats["unmapped_pua"],
                     sub_super_reconstructed=sub_sup_count,
@@ -539,7 +575,11 @@ def _detect_headers_footers_and_page_map(
             return True
         if pat == "#":
             return True
-        if any(k in pat for k in ("ieee transactions", "vol.", "www.", "copyright", "issn", "sci. robot.")):
+        if any(k in pat for k in ("copyright", "issn", "all rights reserved", "authorized licensed use")):
+            return True
+        if n_pages == 1 and any(k in pat for k in ("journal", "vol.", "transactions", "proceedings")):
+            return True
+        if count >= 2 and any(k in pat for k in ("transactions", "vol.", "www.", "http", "journal", "proceedings")):
             return True
         return False
 
@@ -571,6 +611,10 @@ def _detect_headers_footers_and_page_map(
     median_w = statistics.median(w for w, _ in page_dims) if page_dims else 595.0
     median_h = statistics.median(h for _, h in page_dims) if page_dims else 792.0
     page_map: list[dict[str, Any]] = []
+    _year_cue_re = re.compile(
+        r"(?:©|copyright|vol\.|no\.|issn|published|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b)",
+        re.IGNORECASE,
+    )
     for pidx, segs in enumerate(pages_segments):
         w, h = page_dims[pidx]
         full_lower = " ".join(s.text.lower() for s in segs[:25])
@@ -583,18 +627,26 @@ def _detect_headers_footers_and_page_map(
         for item in page_hf[pidx]:
             if item["kind"] == "watermark":
                 continue
-            m_of = re.search(r"\b(\d{1,3})\s*o\s*f\s*\d(?:\s*\d)?\b", item["text"])
+            m_of = re.search(r"\b(\d{1,4})\s*o\s*f\s*\d(?:\s*\d){0,3}\b", item["text"])
             if m_of:
                 printed_page = int(m_of.group(1))
                 break
-            if "sci. robot." in item["text"].lower():
+            # Lookahead prevents adjacent numbers (e.g. "2026 101") from swallowing the delimiter space
+            nums = [int(x) for x in re.findall(r"(?:^|\s)(\d{1,4})(?=\s|$)", item["text"])]
+            valid_nums = [v for v in nums if 1 <= v <= 9999]
+            if not valid_nums:
                 continue
-            nums = re.findall(r"(?:^|\s)(\d{1,4})(?:\s|$)", item["text"])
-            if nums:
-                val = int(nums[-1] if item["kind"] == "header" else nums[0])
-                if 1 <= val <= 5000 and val not in range(2005, 2030):
-                    printed_page = val
-                    break
+            has_year_cue = bool(_year_cue_re.search(item["text"]))
+            cand_order = list(reversed(valid_nums)) if item["kind"] == "header" else valid_nums
+            chosen: int | None = None
+            for val in cand_order:
+                if 1990 <= val <= 2035 and (len(valid_nums) > 1 or has_year_cue):
+                    continue
+                chosen = val
+                break
+            if chosen is not None:
+                printed_page = chosen
+                break
 
         page_map.append(
             {
@@ -604,6 +656,21 @@ def _detect_headers_footers_and_page_map(
                 "headers_footers": page_hf[pidx],
             }
         )
+
+    # Interpolate missing printed_page numbers as int BEFORE downstream block extraction
+    anchor_offsets: list[int] = []
+    for pm in page_map:
+        if not pm.get("is_cover_or_terms_page") and pm.get("printed_page") is not None:
+            anchor_offsets.append(int(pm["printed_page"]) - int(pm["pdf_page"]))
+    if anchor_offsets:
+        mode_offset = max(set(anchor_offsets), key=anchor_offsets.count)
+        if anchor_offsets.count(mode_offset) >= 2:
+            for pm in page_map:
+                if not pm.get("is_cover_or_terms_page") and pm.get("printed_page") is None:
+                    est_pp = int(pm["pdf_page"]) + mode_offset
+                    if est_pp >= 1:
+                        pm["printed_page"] = int(est_pp)
+                        pm["printed_page_inferred"] = True
 
     return page_map, hf_indices
 
@@ -618,8 +685,8 @@ def _detect_columns_and_order(
     center_min = page_width * 0.42
     center_max = page_width * 0.58
 
-    left_only = [s for s in segs if s.x1 <= center_max]
-    right_only = [s for s in segs if s.x0 >= center_min]
+    left_only = [s for s in segs if s.x1 <= center_max and s.x0 < page_width * 0.48]
+    right_only = [s for s in segs if s.x0 >= page_width * 0.48 or (s.x0 >= center_min and len(s.text.strip()) >= 6)]
     spanning = [s for s in segs if s.x0 < center_min and s.x1 > center_max]
 
     is_two_col = len(left_only) >= 5 and len(right_only) >= 5 and (len(left_only) + len(right_only)) >= len(segs) * 0.55
@@ -627,7 +694,9 @@ def _detect_columns_and_order(
         ordered = sorted(segs, key=lambda s: (round(s.y0, 1), s.x0))
         return ordered, "single_column", None
 
-    gutter_x = 0.5 * (max(s.x1 for s in left_only) + min(s.x0 for s in right_only))
+    left_edge = max((s.x1 for s in left_only if s.x1 <= page_width * 0.52), default=page_width * 0.48)
+    right_edge = min((s.x0 for s in right_only if len(s.text.strip()) >= 4), default=page_width * 0.52)
+    gutter_x = 0.5 * (left_edge + right_edge)
     if not (page_width * 0.38 <= gutter_x <= page_width * 0.62):
         gutter_x = page_width * 0.5
 
@@ -725,7 +794,7 @@ def _classify_line(seg: LineSegment, body_fs: float, in_references: bool) -> str
             and 6 <= len(txt) <= 85
             and not txt.endswith((".", ",", ";", ":"))
             and not txt.startswith(("Abstract", "Index Terms", "("))
-            and not any(w in txt for w in ("Top view", "Front view", "Electroadhesive foot", "Voltage"))
+            and not any(w in txt for w in ("Top view", "Front view", "Side view", "Cross-sectional view"))
         ):
             return "heading"
         if (
@@ -818,6 +887,7 @@ def _build_aligned_table_grid(
     col_bounds.sort(key=lambda b: b[0])
     ncols = len(col_bounds)
     col_centers = [0.5 * (b[0] + b[1]) for b in col_bounds]
+    col_mids = [0.5 * (col_bounds[i][1] + col_bounds[i + 1][0]) for i in range(ncols - 1)]
 
     grid_rows: list[list[str]] = []
     span_rows: list[list[dict[str, Any]]] = []
@@ -827,7 +897,8 @@ def _build_aligned_table_grid(
         row_cells = [""] * ncols
         row_span_entries: list[dict[str, Any]] = []
         used_cols: set[int] = set()
-        for seg in sorted(row, key=lambda z: z.x0):
+        sorted_row = sorted(row, key=lambda z: z.x0)
+        for seg_idx, seg in enumerate(sorted_row):
             # Find all canonical columns substantially overlapped by this segment
             overlapped = [
                 ci
@@ -839,6 +910,17 @@ def _build_aligned_table_grid(
                 seg_mid = 0.5 * (seg.x0 + seg.x1)
                 best_ci = min(range(ncols), key=lambda ci: abs(col_centers[ci] - seg_mid))
                 overlapped = [best_ci]
+            # Detect centered multi-column headers spanning across column midpoints
+            if len(row) < ncols:
+                next_seg_x0 = sorted_row[seg_idx + 1].x0 if seg_idx + 1 < len(sorted_row) else float("inf")
+                base_c = min(overlapped)
+                for ci in range(base_c + 1, ncols):
+                    mid = col_mids[ci - 1]
+                    if seg.x0 < mid and (seg.x1 - mid) >= 10.0 and col_bounds[ci][0] < next_seg_x0 - 4.0:
+                        if ci not in overlapped:
+                            overlapped.append(ci)
+                    else:
+                        break
             start_c, end_c = min(overlapped), max(overlapped)
             # Avoid colliding with already occupied columns when single-column rows are tight
             while start_c in used_cols and start_c < ncols - 1:
@@ -921,7 +1003,9 @@ CONTINUED_TABLE_RE = re.compile(
     r"(?:\(\s*(?:cont(?:inued|\.)?|续)\s*\)|（\s*续\s*）|\bcontinued\b|续表)",
     re.IGNORECASE,
 )
-TABLE_NUM_RE = re.compile(r"\b(?:TABLE|Table)\s+([IVXLC]+|\d+[A-Za-z]?)\b|表\s*(\d+)")
+TABLE_NUM_RE = re.compile(
+    r"\b(?:TABLE|Table)\s+([IVXLC]+|[SA]?\d+[A-Za-z]?(?:\.\d+)?)\b|表\s*([SA]?\d+)"
+)
 
 
 def _table_number_key(caption: str) -> str | None:
@@ -932,7 +1016,7 @@ def _table_number_key(caption: str) -> str | None:
 
 
 def _stitch_continued_tables(tables: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Stitch cross-page continued tables while preserving per-row page provenance and deduplicating repeated headers."""
+    """Stitch cross-page continued tables while preserving per-row page provenance, colspan spans, and deduplicating repeated headers."""
     if len(tables) < 2:
         return tables
     stitched: list[dict[str, Any]] = []
@@ -948,17 +1032,48 @@ def _stitch_continued_tables(tables: list[dict[str, Any]]) -> list[dict[str, Any
             if consec_page and (is_cont_cap or same_num) and prev.get("rows") and tab.get("rows"):
                 prev_rows = prev["rows"]
                 cur_rows = tab["rows"]
-                # Skip duplicated header row on continuation page if identical
-                start_r = 1 if (len(cur_rows) >= 2 and cur_rows[0] == prev_rows[0]) else 0
+                # Skip duplicated header row on continuation page if identical or matching leaf header row
+                start_r = 0
+                if len(cur_rows) >= 2:
+                    if cur_rows[0] == prev_rows[0] or (len(prev_rows) >= 2 and cur_rows[0] == prev_rows[1]):
+                        start_r = 1
                 prev_ncols = max(len(r) for r in prev_rows)
                 added = [r + [""] * max(0, prev_ncols - len(r)) for r in cur_rows[start_r:]]
+                row_offset = len(prev_rows)
                 prev.setdefault("row_pages", [prev["pdf_page"]] * len(prev_rows))
                 prev["rows"] = prev_rows + added
                 prev["row_pages"].extend([tab["pdf_page"]] * len(added))
                 prev["end_pdf_page"] = tab["pdf_page"]
                 prev["is_continued_table"] = True
                 prev["continued_pages"] = sorted(set(prev.get("continued_pages") or [prev["pdf_page"]]) | {tab["pdf_page"]})
-                prev["html"] = _render_table_html(prev["rows"], header_row_count=1)
+
+                # Preserve and merge cell_spans + merged_cells across stitched tables
+                prev_spans = list(prev.get("cell_spans") or [])
+                cur_spans = list(tab.get("cell_spans") or [])
+                if prev_spans:
+                    if cur_spans and len(cur_spans) > start_r:
+                        prev_spans.extend(cur_spans[start_r:])
+                    else:
+                        for row_vals in added:
+                            prev_spans.append(
+                                [{"col": ci, "colspan": 1, "rowspan": 1, "text": v} for ci, v in enumerate(row_vals)]
+                            )
+                    prev["cell_spans"] = prev_spans
+
+                if tab.get("merged_cells"):
+                    prev.setdefault("merged_cells", [])
+                    for mc in tab["merged_cells"]:
+                        if int(mc.get("row", 0)) >= start_r:
+                            shifted = dict(mc)
+                            shifted["row"] = int(mc["row"]) - start_r + row_offset
+                            prev["merged_cells"].append(shifted)
+
+                header_cnt = 2 if (len(prev_rows) >= 2 and prev.get("merged_cells") and any(int(m.get("row", -1)) == 0 for m in prev["merged_cells"])) else 1
+                prev["html"] = _render_table_html(
+                    prev["rows"],
+                    cell_spans=prev.get("cell_spans") or None,
+                    header_row_count=header_cnt,
+                )
                 continue
         stitched.append(tab)
     return stitched
@@ -1050,9 +1165,11 @@ def _detect_text_table_around_caption(
                 multi_rows.reverse()
             str_rows, span_rows, merged_cells = _build_aligned_table_grid(multi_rows)
             all_cells = [c for r in multi_rows for c in r]
+            header_cnt = 2 if (len(str_rows) >= 2 and any(int(m.get("row", -1)) == 0 for m in merged_cells)) else 1
             return {
                 "rows": str_rows,
-                "html": _render_table_html(str_rows, cell_spans=span_rows, header_row_count=1),
+                "cell_spans": span_rows,
+                "html": _render_table_html(str_rows, cell_spans=span_rows, header_row_count=header_cnt),
                 "merged_cells": merged_cells,
                 "bbox": [
                     round(min(c.x0 for c in all_cells), 1),
@@ -1152,46 +1269,141 @@ def _render_visual_crop(
     with tempfile.TemporaryDirectory() as tmpdir:
         tmp = Path(tmpdir)
         prefix = tmp / "page"
+        try:
+            proc = subprocess.run(
+                ["pdftoppm", "-png", "-r", "220", "-f", str(page_num), "-l", str(page_num), "-singlefile", str(pdf_path), str(prefix)],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            img_path = tmp / "page.png"
+            if proc.returncode != 0 or not img_path.exists():
+                return None
+            im = Image.open(img_path)
+            sx = im.width / max(page_width, 1.0)
+            sy = im.height / max(page_height, 1.0)
+            im.crop((int(x0 * sx), int(y0 * sy), int(x1 * sx), int(y1 * sy))).save(out_png)
+            return out_png.as_posix()
+        except Exception:
+            return None
+
+
+_TESS_LANG_CACHE: dict[str, str | None] = {"checked": None, "lang": None}
+
+
+def _detect_tesseract_lang() -> str | None:
+    """Detect installed tesseract language packs once (prefer chi_sim+eng, fallback eng)."""
+    if _TESS_LANG_CACHE["checked"] is not None:
+        return _TESS_LANG_CACHE["lang"]
+    _TESS_LANG_CACHE["checked"] = "1"
+    try:
         proc = subprocess.run(
-            ["pdftoppm", "-png", "-r", "220", "-f", str(page_num), "-l", str(page_num), "-singlefile", str(pdf_path), str(prefix)],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        img_path = tmp / "page.png"
-        if proc.returncode != 0 or not img_path.exists():
-            return None
-        im = Image.open(img_path)
-        sx = im.width / max(page_width, 1.0)
-        sy = im.height / max(page_height, 1.0)
-        im.crop((int(x0 * sx), int(y0 * sy), int(x1 * sx), int(y1 * sy))).save(out_png)
-        return out_png.as_posix()
-
-
-def _try_ocr_region(
-    pdf_path: Path, page_num: int, bbox: list[float], page_width: float, page_height: float, fitz_doc: Any = None
-) -> str | None:
-    """Attempt cropped OCR using fitz/pdftoppm + tesseract when installed; return None if unavailable."""
-    import shutil
-
-    if not shutil.which("tesseract"):
-        return None
-    with tempfile.TemporaryDirectory() as tmpdir:
-        crop_file = Path(tmpdir) / "crop.png"
-        rendered = _render_visual_crop(pdf_path, fitz_doc, page_num, bbox, page_width, page_height, crop_file)
-        if not rendered:
-            return None
-        ocr_proc = subprocess.run(
-            ["tesseract", str(crop_file), "stdout", "--psm", "6"],
+            ["tesseract", "--list-langs"],
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=30,
+            timeout=5,
         )
-        if ocr_proc.returncode == 0 and ocr_proc.stdout.strip():
-            return _clean_ocr_text(ocr_proc.stdout)
-    return None
+        if proc.returncode == 0:
+            langs = {ln.strip() for ln in proc.stdout.splitlines() if ln.strip() and not ln.startswith("List of")}
+            if "chi_sim" in langs and "eng" in langs:
+                _TESS_LANG_CACHE["lang"] = "chi_sim+eng"
+            elif "eng" in langs:
+                _TESS_LANG_CACHE["lang"] = "eng"
+            elif langs:
+                _TESS_LANG_CACHE["lang"] = sorted(langs)[0]
+    except Exception:
+        _TESS_LANG_CACHE["lang"] = None
+    return _TESS_LANG_CACHE["lang"]
+
+
+def _try_ocr_region(
+    pdf_path: Path, page_num: int, bbox: list[float], page_width: float, page_height: float, fitz_doc: Any = None
+) -> tuple[str | None, str | None, str | None]:
+    """Attempt cropped OCR using fitz/pdftoppm + tesseract; never raises on timeout/OSError.
+
+    Returns (cleaned_text, ocr_lang, error_detail).
+    """
+    import shutil
+
+    if not shutil.which("tesseract"):
+        return None, None, "tesseract_not_installed"
+    lang = _detect_tesseract_lang()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        crop_file = Path(tmpdir) / "crop.png"
+        rendered = _render_visual_crop(pdf_path, fitz_doc, page_num, bbox, page_width, page_height, crop_file)
+        if not rendered:
+            return None, lang, "ocr_render_failed_or_timed_out"
+        cmd = ["tesseract", str(crop_file), "stdout", "--psm", "6"]
+        if lang:
+            cmd.extend(["-l", lang])
+        try:
+            ocr_proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            if ocr_proc.returncode == 0 and ocr_proc.stdout.strip():
+                return _clean_ocr_text(ocr_proc.stdout), lang, None
+            err = (ocr_proc.stderr or "").strip() or f"tesseract_exit_{ocr_proc.returncode}"
+            return None, lang, err[:240]
+        except subprocess.TimeoutExpired:
+            return None, lang, "tesseract_timeout_30s"
+        except Exception as exc:
+            return None, lang, f"{type(exc).__name__}: {exc}"
+
+
+def _empty_failed_result(
+    source_name: str,
+    backend: str,
+    kind: str,
+    detail: str,
+    *,
+    page_count: int = 0,
+    encryption: dict[str, Any] | None = None,
+    source_sha256: str | None = None,
+    source_size_bytes: int | None = None,
+) -> dict[str, Any]:
+    """Return a uniform schema-complete failed result envelope instead of crashing."""
+    return {
+        "source_file": source_name,
+        "source_sha256": source_sha256,
+        "source_size_bytes": source_size_bytes,
+        "backend": backend,
+        "status": "failed",
+        "page_count": page_count,
+        "body_font_size_pt": None,
+        "encryption": encryption or {"is_encrypted": False, "decrypted": False},
+        "metadata": {"title": "", "doi": None, "abstract": ""},
+        "page_map": [],
+        "pages": [],
+        "sections": [],
+        "paragraphs": [],
+        "tables": [],
+        "equations": [],
+        "figures": [],
+        "references": [],
+        "visual_crops": [],
+        "repair_stats": {
+            "pua_replaced": 0,
+            "unmapped_pua": {},
+            "dehyphenations": 0,
+            "sub_super_reconstructed": 0,
+            "kerning_flagged_lines": 0,
+            "headers_footers_filtered": 0,
+        },
+        "boundaries_and_uncertainty": [
+            {
+                "kind": kind,
+                "severity": "high",
+                "detail": detail,
+            }
+        ],
+    }
 
 
 def parse_pdf(
@@ -1201,13 +1413,32 @@ def parse_pdf(
     crop_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Parse a scientific PDF into structured, provenance-backed JSON."""
-    if not pdf_path.exists():
-        return {
-            "source_file": pdf_path.as_posix(),
-            "status": "failed",
-            "error": f"File not found: {pdf_path}",
-            "boundaries_and_uncertainty": [{"kind": "missing_file", "severity": "high", "detail": str(pdf_path)}],
-        }
+    if not pdf_path.exists() or not pdf_path.is_file():
+        return _empty_failed_result(
+            pdf_path.name or pdf_path.as_posix(),
+            "none",
+            "missing_file",
+            f"Input PDF not found or not a regular file: {pdf_path.as_posix()}",
+        )
+    try:
+        source_size_bytes = int(pdf_path.stat().st_size)
+        source_sha256 = compute_file_sha256(pdf_path)
+    except Exception as exc:
+        return _empty_failed_result(
+            pdf_path.name,
+            "none",
+            "unreadable_file",
+            f"Cannot read input PDF '{pdf_path.name}': {type(exc).__name__}: {exc}",
+        )
+    if source_size_bytes == 0:
+        return _empty_failed_result(
+            pdf_path.name,
+            "none",
+            "corrupt_or_empty_pdf",
+            f"Input PDF is empty (0 bytes): {pdf_path.name}",
+            source_sha256=source_sha256,
+            source_size_bytes=0,
+        )
 
     backend = "none"
     pages_raw_spans: list[list[Span]] = []
@@ -1219,6 +1450,34 @@ def parse_pdf(
     encryption_info: dict[str, Any] = {"is_encrypted": False, "decrypted": True}
     fitz_doc: Any = None
 
+    def _fail(
+        kind: str,
+        detail: str,
+        *,
+        backend_name: str,
+        page_count: int = 0,
+        encryption: dict[str, Any] | None = None,
+        extra_boundaries: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        if fitz_doc is not None:
+            try:
+                fitz_doc.close()
+            except Exception:
+                pass
+        res = _empty_failed_result(
+            pdf_path.name,
+            backend_name,
+            kind,
+            detail,
+            page_count=page_count,
+            encryption=encryption,
+            source_sha256=source_sha256,
+            source_size_bytes=source_size_bytes,
+        )
+        if extra_boundaries:
+            res["boundaries_and_uncertainty"] = extra_boundaries
+        return res
+
     fitz_mod = None
     try:
         import fitz  # type: ignore
@@ -1229,27 +1488,27 @@ def parse_pdf(
 
     if fitz_mod is not None:
         backend = "fitz"
-        doc = fitz_mod.open(str(pdf_path))
+        try:
+            doc = fitz_mod.open(str(pdf_path))
+        except Exception as exc:
+            return _fail(
+                "corrupt_or_unreadable_pdf",
+                f"PyMuPDF failed to open '{pdf_path.name}': {type(exc).__name__}: {exc}",
+                backend_name=backend,
+            )
         fitz_doc = doc
         if doc.is_encrypted:
             encryption_info["is_encrypted"] = True
             ok = doc.authenticate(password)
             if not ok:
                 encryption_info["decrypted"] = False
-                boundaries.append(
-                    {
-                        "kind": "encrypted_pdf",
-                        "severity": "high",
-                        "detail": "PDF requires a user password to decrypt.",
-                    }
+                return _fail(
+                    "encrypted_pdf",
+                    "PDF requires a user password to decrypt.",
+                    backend_name=backend,
+                    page_count=len(doc),
+                    encryption=encryption_info,
                 )
-                return {
-                    "source_file": pdf_path.name,
-                    "backend": backend,
-                    "status": "failed",
-                    "encryption": encryption_info,
-                    "boundaries_and_uncertainty": boundaries,
-                }
         for pidx, page in enumerate(doc):
             rect = page.rect
             page_dims.append((float(rect.width), float(rect.height)))
@@ -1260,11 +1519,25 @@ def parse_pdf(
             pages_img_boxes.append(imgs)
             pages_fitz_tables.append(_extract_fitz_tables_on_page(page))
     else:
-        import pypdf
+        try:
+            import pypdf
+        except Exception as exc:
+            return _fail(
+                "missing_pdf_backend",
+                f"Neither PyMuPDF (fitz) nor pypdf is available in runtime: {type(exc).__name__}: {exc}",
+                backend_name="none",
+            )
 
         backend = "pypdf_layout"
-        reader = pypdf.PdfReader(str(pdf_path))
-        total_pages = len(reader.pages)
+        try:
+            reader = pypdf.PdfReader(str(pdf_path))
+        except Exception as exc:
+            return _fail(
+                "corrupt_or_unreadable_pdf",
+                f"pypdf failed to read '{pdf_path.name}': {type(exc).__name__}: {exc}",
+                backend_name=backend,
+            )
+        # Check and decrypt BEFORE accessing reader.pages (some encrypted PDFs error on page count before decrypt)
         if reader.is_encrypted:
             encryption_info["is_encrypted"] = True
             try:
@@ -1275,44 +1548,34 @@ def parse_pdf(
                 dec_res = reader.decrypt(password)
                 if not dec_res:
                     encryption_info["decrypted"] = False
-                    boundaries.append(
-                        {
-                            "kind": "encrypted_pdf",
-                            "severity": "high",
-                            "page_count": total_pages,
-                            "detail": "PDF is encrypted and empty password did not unlock it.",
-                        }
+                    return _fail(
+                        "encrypted_pdf",
+                        "PDF is encrypted and empty password did not unlock it.",
+                        backend_name=backend,
+                        encryption=encryption_info,
                     )
-                    return {
-                        "source_file": pdf_path.name,
-                        "backend": backend,
-                        "status": "failed",
-                        "page_count": total_pages,
-                        "encryption": encryption_info,
-                        "boundaries_and_uncertainty": boundaries,
-                    }
             except Exception as exc:
                 encryption_info["decrypted"] = False
                 encryption_info["error"] = f"{type(exc).__name__}: {exc}"
-                boundaries.append(
-                    {
-                        "kind": "encrypted_pdf_missing_crypto_dep",
-                        "severity": "high",
-                        "page_count": total_pages,
-                        "detail": (
-                            f"PDF is encrypted ({encryption_info.get('algorithm', 'AES')}) "
-                            f"and decryption failed in current runtime: {type(exc).__name__}: {exc}"
-                        ),
-                    }
+                return _fail(
+                    "encrypted_pdf_missing_crypto_dep",
+                    (
+                        f"PDF is encrypted ({encryption_info.get('algorithm', 'AES')}) "
+                        f"and decryption failed in current runtime: {type(exc).__name__}: {exc}"
+                    ),
+                    backend_name=backend,
+                    encryption=encryption_info,
                 )
-                return {
-                    "source_file": pdf_path.name,
-                    "backend": backend,
-                    "status": "failed",
-                    "page_count": total_pages,
-                    "encryption": encryption_info,
-                    "boundaries_and_uncertainty": boundaries,
-                }
+
+        try:
+            total_pages = len(reader.pages)
+        except Exception as exc:
+            return _fail(
+                "corrupt_or_unreadable_pdf",
+                f"pypdf failed to inspect pages of '{pdf_path.name}': {type(exc).__name__}: {exc}",
+                backend_name=backend,
+                encryption=encryption_info,
+            )
 
         for pidx, page in enumerate(reader.pages):
             mb = page.mediabox
@@ -1327,16 +1590,25 @@ def parse_pdf(
                 boundaries.append({"kind": kind, "severity": "high" if is_crypto else "medium", "pdf_page": pidx + 1, "detail": err})
                 if is_crypto:
                     encryption_info["decrypted"] = False
-                    return {
-                        "source_file": pdf_path.name,
-                        "backend": backend,
-                        "status": "failed",
-                        "page_count": total_pages,
-                        "encryption": encryption_info,
-                        "boundaries_and_uncertainty": boundaries,
-                    }
+                    return _fail(
+                        kind,
+                        err,
+                        backend_name=backend,
+                        page_count=total_pages,
+                        encryption=encryption_info,
+                        extra_boundaries=boundaries,
+                    )
             pages_raw_spans.append(spans)
             pages_img_boxes.append(imgs)
+
+    if not page_dims:
+        return _fail(
+            "zero_page_pdf",
+            "PDF contains 0 pages.",
+            backend_name=backend,
+            page_count=0,
+            encryption={"is_encrypted": encryption_info["is_encrypted"], "decrypted": True},
+        )
 
     pages_segments: list[list[LineSegment]] = [
         _merge_spans_to_line_segments(sp_list, page_dims[i][0])
@@ -1396,14 +1668,29 @@ def parse_pdf(
         total_chars = sum(len(s.text) for s in body_segs)
         if total_chars < 40 and img_boxes:
             scanned_pages.append(pdf_page)
-            ocr_text = _try_ocr_region(pdf_path, pdf_page, [0, 0, pw, ph], pw, ph) if enable_ocr else None
+            crop_png = None
+            if crop_dir:
+                crop_png = _render_visual_crop(
+                    pdf_path, fitz_doc, pdf_page, [0.0, 0.0, pw, ph], pw, ph, crop_dir / f"PAGE_{pdf_page:03d}_scanned.png"
+                )
+                if crop_png:
+                    visual_crops.append({"kind": "scanned_page", "id": f"PAGE-{pdf_page:03d}", "pdf_page": pdf_page, "path": crop_png})
+            ocr_text, ocr_lang, ocr_err = (
+                _try_ocr_region(pdf_path, pdf_page, [0, 0, pw, ph], pw, ph, fitz_doc=fitz_doc)
+                if enable_ocr
+                else (None, None, None)
+            )
             boundaries.append(
                 {
                     "kind": "scanned_or_no_text_layer_page",
                     "severity": "high",
                     "pdf_page": pdf_page,
+                    "printed_page": printed_page,
                     "ocr_attempted": enable_ocr,
                     "ocr_succeeded": bool(ocr_text),
+                    "ocr_lang": ocr_lang,
+                    "ocr_error": ocr_err,
+                    "visual_crop_png": crop_png,
                     "detail": "Page has almost no extractable text layer alongside raster image(s).",
                 }
             )
@@ -1452,6 +1739,13 @@ def parse_pdf(
             seg_pos = ordered.index(seg)
             for nxt in ordered[seg_pos + 1 :]:
                 x_tol = 60 if is_table_cap else 25
+                same_y_siblings = sum(1 for bs in body_segs if abs(bs.y0 - nxt.y0) <= 4.5)
+                if is_table_cap and (
+                    same_y_siblings >= 2
+                    or _split_kv_table_line(nxt.text) is not None
+                    or (seg.is_bold and not nxt.is_bold and len(nxt.text) <= 30)
+                ):
+                    break
                 if (
                     abs(nxt.x0 - seg.x0) <= x_tol
                     and 0 < nxt.y0 - cap_lines[-1].y1 <= seg.font_size * 1.4
@@ -1478,12 +1772,14 @@ def parse_pdf(
                 consumed_seg_ids.add(id(c))
 
             if is_table_cap:
-                # Prefer PyMuPDF native table grid if matched near caption
+                # Prefer PyMuPDF native table grid if matched near caption in the same horizontal span/column
                 fitz_tab_match = None
                 if pidx < len(pages_fitz_tables):
                     for ft in pages_fitz_tables[pidx]:
                         tb = ft["bbox"]
-                        if (0 <= tb[1] - cap_bbox[3] <= 120) or (0 <= cap_bbox[1] - tb[3] <= 120):
+                        vert_near = (0 <= tb[1] - cap_bbox[3] <= 120) or (0 <= cap_bbox[1] - tb[3] <= 120)
+                        horiz_overlap = min(tb[2], cap_bbox[2]) - max(tb[0], cap_bbox[0]) > -25.0
+                        if vert_near and horiz_overlap:
                             fitz_tab_match = ft
                             break
 
@@ -1523,6 +1819,7 @@ def parse_pdf(
                             "table_bbox": text_tab["bbox"],
                             "extraction_status": "extracted_text_table",
                             "rows": text_tab["rows"],
+                            "cell_spans": text_tab.get("cell_spans", []),
                             "html": text_tab.get("html", ""),
                             "merged_cells": text_tab.get("merged_cells", []),
                         }
@@ -1537,9 +1834,11 @@ def parse_pdf(
                         )
                         if crop_png:
                             visual_crops.append({"kind": "non_text_table", "id": tab_id, "pdf_page": pdf_page, "path": crop_png})
-                    ocr_txt = None
-                    if enable_ocr and gap_info:
-                        ocr_txt = _try_ocr_region(pdf_path, pdf_page, gap_info["estimated_bbox"], pw, ph, fitz_doc=fitz_doc)
+                    ocr_txt, ocr_lang, ocr_err = (
+                        _try_ocr_region(pdf_path, pdf_page, gap_info["estimated_bbox"], pw, ph, fitz_doc=fitz_doc)
+                        if (enable_ocr and gap_info)
+                        else (None, None, None)
+                    )
                     tab_entry = {
                         "id": tab_id,
                         "pdf_page": pdf_page,
@@ -1550,6 +1849,8 @@ def parse_pdf(
                         "extraction_status": "ocr_extracted_table" if ocr_txt else "unparsed_non_text_table",
                         "rows": [],
                         "ocr_raw_text": ocr_txt,
+                        "ocr_lang": ocr_lang,
+                        "ocr_error": ocr_err,
                         "visual_crop_png": crop_png,
                         "gap_diagnostics": gap_info,
                     }
@@ -1729,12 +2030,12 @@ def parse_pdf(
                     }
                 )
             elif cls == "equation" and not is_cover:
-                _flush_para()
                 m_eq = EQ_NUM_RE.search(seg.text)
                 eq_num = m_eq.group(1) if m_eq else ""
                 eq_text = seg.text
                 eq_raw = seg.raw_text
                 has_degraded_2d = seg.pua_replaced > 0 or bool(seg.unmapped_pua) or "{" in seg.text
+                siblings: list[LineSegment] = []
                 # If equation number "(1)" sits in its own right-aligned segment, pull sibling math segments at same y
                 if eq_text.strip() == f"({eq_num})":
                     siblings = [
@@ -1753,6 +2054,8 @@ def parse_pdf(
                     ]
                     if siblings:
                         siblings.sort(key=lambda s: (round(s.y0, 1), s.x0))
+                        sibling_ids = {id(s) for s in siblings}
+                        para_buf = [x for x in para_buf if id(x) not in sibling_ids]
                         eq_text = " ".join(s.text for s in siblings) + " " + eq_text
                         eq_raw = " ".join(s.raw_text for s in siblings) + " " + eq_raw
                         has_degraded_2d = has_degraded_2d or any(
@@ -1760,6 +2063,8 @@ def parse_pdf(
                         )
                         for s in siblings:
                             consumed_seg_ids.add(id(s))
+                _flush_para()
+                eq_bbox_segs = [*siblings, seg] if siblings else [seg]
                 equations.append(
                     {
                         "id": f"EQ-{len(equations)+1:03d}",
@@ -1767,7 +2072,12 @@ def parse_pdf(
                         "pdf_page": pdf_page,
                         "printed_page": printed_page,
                         "section": current_section,
-                        "bbox": [seg.x0, seg.y0, seg.x1, seg.y1],
+                        "bbox": [
+                            round(min(s.x0 for s in eq_bbox_segs), 1),
+                            round(min(s.y0 for s in eq_bbox_segs), 1),
+                            round(max(s.x1 for s in eq_bbox_segs), 1),
+                            round(max(s.y1 for s in eq_bbox_segs), 1),
+                        ],
                         "text": eq_text,
                         "raw_text": eq_raw,
                         "layout_fidelity": "degraded_2d_linearized" if has_degraded_2d else "linear_text",
@@ -1882,32 +2192,36 @@ def parse_pdf(
             doi_match = m_doi.group(0).rstrip(".")
             break
 
-    # Interpolate missing printed_page numbers for monotonic non-cover content pages (e.g. odd/even alternating headers)
-    anchor_offsets: list[int] = []
-    for pm in page_map:
-        if not pm.get("is_cover_or_terms_page") and pm.get("printed_page") is not None:
-            try:
-                anchor_offsets.append(int(pm["printed_page"]) - int(pm["pdf_page"]))
-            except Exception:
-                pass
-    if anchor_offsets:
-        mode_offset = max(set(anchor_offsets), key=anchor_offsets.count)
-        if anchor_offsets.count(mode_offset) >= 2:
-            for pm in page_map:
-                if not pm.get("is_cover_or_terms_page") and pm.get("printed_page") is None:
-                    est_pp = int(pm["pdf_page"]) + mode_offset
-                    if est_pp >= 1:
-                        pm["printed_page"] = str(est_pp)
-                        pm["printed_page_inferred"] = True
-
     tables = _stitch_continued_tables(tables)
 
-    has_high_blocker = bool(scanned_pages) and len(scanned_pages) == len(page_dims)
+    # Strip internal HTML span helper before JSON output so schema remains clean & compact
+    for tab in tables:
+        tab.pop("cell_spans", None)
+
+    no_extracted_content = not (paragraphs or tables or equations or figures or references or sections)
+    if no_extracted_content:
+        boundaries.append(
+            {
+                "kind": "empty_or_no_extractable_content",
+                "severity": "high",
+                "detail": "No text blocks, tables, equations, figures, or references could be extracted from any page.",
+            }
+        )
+
+    has_high_blocker = (bool(scanned_pages) and len(scanned_pages) == len(page_dims)) or no_extracted_content
     has_partial = any(b.get("severity") in {"high", "medium"} for b in boundaries)
     status = "failed" if has_high_blocker and not paragraphs else ("partial" if has_partial else "completed")
 
+    if fitz_doc is not None:
+        try:
+            fitz_doc.close()
+        except Exception:
+            pass
+
     return {
         "source_file": pdf_path.name,
+        "source_sha256": source_sha256,
+        "source_size_bytes": source_size_bytes,
         "backend": backend,
         "status": status,
         "page_count": len(page_dims),
@@ -2009,10 +2323,9 @@ def render_markdown(doc: dict[str, Any]) -> str:
 
     if doc.get("references"):
         lines.append(f"\n## References ({len(doc['references'])} entries)\n")
-        for ref in doc["references"][:30]:
-            lines.append(f"- [{ref['id']} | p.{ref['pdf_page']}] {ref['text']}")
-        if len(doc["references"]) > 30:
-            lines.append(f"- ... ({len(doc['references']) - 30} more entries in `parsed_document.json`)")
+        for ref in doc["references"]:
+            pp = f" | paper p.{ref['printed_page']}" if ref.get("printed_page") else ""
+            lines.append(f"- [{ref['id']} | p.{ref['pdf_page']}{pp}] {ref['text']}")
 
     return "\n".join(lines).strip() + "\n"
 
@@ -2031,15 +2344,15 @@ def main() -> int:
     import shutil
     use_ocr = bool(args.ocr or (args.ocr_auto and shutil.which("tesseract")))
     crop_path = Path(args.crop_dir) if args.crop_dir else None
-    doc = parse_pdf(Path(args.pdf), password=args.password, enable_ocr=use_ocr, crop_dir=crop_path)
     out_json = Path(args.out_json)
-    out_json.parent.mkdir(parents=True, exist_ok=True)
-    out_json.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+    out_md = Path(args.out_md) if args.out_md else None
+    assert_safe_io_paths([Path(args.pdf)], [out_json, out_md])
 
-    if args.out_md:
-        out_md = Path(args.out_md)
-        out_md.parent.mkdir(parents=True, exist_ok=True)
-        out_md.write_text(render_markdown(doc), encoding="utf-8")
+    doc = parse_pdf(Path(args.pdf), password=args.password, enable_ocr=use_ocr, crop_dir=crop_path)
+    dump_strict_json(out_json, doc)
+
+    if out_md is not None:
+        dump_text_atomic(out_md, render_markdown(doc))
 
     print(
         json.dumps(

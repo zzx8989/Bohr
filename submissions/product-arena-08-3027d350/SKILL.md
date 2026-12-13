@@ -25,12 +25,12 @@ description: >-
 
 ## 2. 依赖与极速预算铁律（Harbor 64 请求 / 900 秒限制）
 
-- **解析后端自适应链**：Python 3.9+；`parse_pdf.py` 启动时自动探测环境，优先调用 `fitz`（PyMuPDF，启用原生 `find_tables()` 与高清裁剪）并无缝降级至纯 `pypdf` 几何坐标引擎（内置 `pypdf 6.x` 同栏 `tm[5]` 坐标回跳修复与 `/ImX Do` 图像框解析），零强制外部依赖；加 `--ocr-auto` 时在容器装有 `tesseract` 时自动执行局部裁剪 OCR 与后处理。
+- **解析后端自适应链**：Python 3.9+；`parse_pdf.py` 启动时自动探测环境，优先调用 `fitz`（PyMuPDF，启用原生 `find_tables()` 与高清裁剪）并自动降级至纯 `pypdf` 几何坐标引擎（内置 `pypdf 6.x` origin-call 坐标回填、同栏 `tm[5]` 坐标回跳修复与 `/ImX Do` 图像框解析）；若缺失所有 PDF 后端或输入空/损坏文件，则输出结构化 `status="failed"` JSON 而非崩溃；加 `--ocr-auto` 时在容器装有 `tesseract` 时自动执行局部裁剪 OCR 与后处理。
 - **路径与极速执行纪律**：
   - 设 `<SKILL_DIR>` 为当前读取到本 `SKILL.md` 所在的真实目录（可能位于 `/skills/weekly-skill`、`/app/submission` 或 `.dsh/skills/research-pdf-parser`）。
   - **严禁探索 Skill 目录、探环境或装包**：禁止列举 `<SKILL_DIR>`、禁止先跑 `probe_env.py` 或手写 `import fitz/pypdf` 探测、禁止读取 `README.md`/`references/`/`templates/`/`examples/`/`.py` 源码、**严禁运行 `pip install`**。
   - **严禁逐页重抽 PDF 或手写重构脚本**：**严禁自行运行 `pypdf.PdfReader().pages[i].extract_text()` 逐页核对全篇，严禁编写 `rebuild.py`、`content.py`、`patch.py` 等脚本覆盖 `parse_pdf.py` 产物**！
-  - **一步早存盘 + 通过即停机（STOP IMMEDIATELY）**：在步骤 1 用一条连续命令同时生成 `parsed_document.json`、`parsed_document.md`、`audit_report.md` 与 `/app/output/result.json`；步骤 2 读取 `audit_report.md` 确认 `items_missing_page_provenance == 0` 且 `/app/output/result.json` 存在后，**立即输出精简总结并结束任务**（仅当 `/input/task.md` 明确提出具体科研问答题目时，才从 `parsed_document.json` 提取答案追加 `--overrides-json`）。
+  - **一步早存盘 + 契约门禁后停机（STOP ONLY AFTER `result.json` VALIDATED）**：在步骤 1 用一条连续命令顺序生成 `parsed_document.json`、`parsed_document.md`、`audit_report.md` 与 `/app/output/result.json`（不得仅运行 `parse_pdf.py`/`audit_parse.py` 后提前结束）；步骤 2 确认 `build_result_json.py` 输出 `"contract_validated": true`，并核验 `/app/output/audit_report.md` 与 `/app/output/result.json`（含 `case_id` 及全部原 `output_contract` 必填字段）均已新鲜落盘后，**立即输出精简总结并结束任务**（仅当 `/input/task.md` 明确提出具体科研问答题目时，才从 `parsed_document.json` 提取答案追加 `--overrides-json` 重跑 `build_result_json.py` 并复验新 `result.json`）。
 
 ## 3. 标准执行流程（2-Step Atomic Fast Closed-Loop Workflow）
 
@@ -57,12 +57,15 @@ python -B "<SKILL_DIR>/scripts/build_result_json.py" \
   --audit /app/work/audit_report.json \
   --out /app/output/result.json
 ```
-（若输入含多个 `.pdf`，对每个 PDF 分别解析；若为密码加密 PDF，追加 `--password <pwd>`。）
+（若输入含多个 `.pdf`，按文件名分别指定独立 `--out-json /app/output/parsed_<stem>.json`、`--out-md /app/output/parsed_<stem>.md`、`--crop-dir /app/output/visual_crops_<stem>` 与 `--out-json /app/work/audit_<stem>.json`；再以 `build_result_json.py --case-json /input/case.json --parsed /app/output/parsed_<s1>.json /app/output/parsed_<s2>.json --parsed-md ... --audit /app/work/audit_<s1>.json /app/work/audit_<s2>.json --out /app/output/result.json` 汇总，避免覆盖与漏审；若为密码加密 PDF，追加 `--password <pwd>`。）
 
-### 步骤 2：快速核验 `audit_report.md` 与 `result.json` 并立即停机
-1. 读取 `/app/output/audit_report.md`，核对 `items_missing_page_provenance == 0`、核心结构数（sections / paragraphs / tables / equations / references）及 `boundaries_and_uncertainty`；
-2. 仅当 `/input/task.md` 明确要求回答文档解析之外的**特定科研问答或定制字段**时，直接基于 `/app/output/parsed_document.json` 写一份精简 `/app/work/task_overrides.json` 重跑 `build_result_json.py --overrides-json /app/work/task_overrides.json`；
-3. 若为纯文档结构化解析任务且步骤 1 全部返回退出码 `0`，**立即输出简明验收摘要并停止调用工具**！
+### 步骤 2：核验 `audit_report.md` 与 `/app/output/result.json` 契约后停机
+1. 必须确认步骤 1 三条命令全部执行（不可跳过 `build_result_json.py`）：
+   - 正常/部分成功路径：`build_result_json.py` 返回退出码 `0` 且输出 `"contract_validated": true`；
+   - 合法终态失败路径（如加密无密码、损坏/缺失 PDF 或 `output_contract` 显式禁止失败状态）：确认 `audit_report.md` 显示 `source_pdf_verified == true`（当源文件存在时），且若已写入 `/app/output/result.json` 其 `status="failed"` 与边界原因诚实清晰（或记录 `build_result_json.py` 报出的契约冲突原因），**严禁死循环重试或手写覆盖脚本**，直接汇报真实失败边界并停机；
+2. 读取 `/app/output/audit_report.md` 与 `/app/output/result.json`（大文件可只核验前 40 行与顶层键），确认 `source_pdf_verified == true`、`items_missing_page_provenance == 0`，且 `/app/output/result.json` 包含真实 `case_id` 与全部原 `output_contract` 字段；
+3. 若 `/input/task.md` 明确要求回答文档解析之外的**特定科研问答或定制字段**，基于 `/app/output/parsed_document.json` 写一份精简 `/app/work/task_overrides.json` 重跑 `build_result_json.py --overrides-json /app/work/task_overrides.json` 并再次确认 `contract_validated: true`；
+4. 满足以上条件后，**立即输出简明验收摘要并停止调用工具**！
 
 ## 4. 异常处理与边界策略
 
