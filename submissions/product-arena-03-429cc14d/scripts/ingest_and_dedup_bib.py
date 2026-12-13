@@ -14,22 +14,31 @@ Corresponds to the "收得净" (Clean & Explainable Consolidation) pillar of Wri
 
 from __future__ import annotations
 
+import sys
+
+sys.dont_write_bytecode = True
+
 import argparse
 import difflib
 import json
 import re
-import sys
 import unicodedata
 from pathlib import Path
 from typing import Any
 
-CJK_RE = re.compile(r"[\u4e00-\u9fff]")
-DOI_EXTRACT_RE = re.compile(r"(10\.\d{4,9}/[^\s,;\"'<>\]）)]+)", re.IGNORECASE)
-DOI_VALID_RE = re.compile(r"^10\.\d{4,9}/[-._;()/:A-Za-z0-9]+$")
-SUSPICIOUS_DOI_RE = re.compile(
-    r"^(10\.(0000|1234|9999|1111)/|.*(fake|placeholder|example|dummy|tbd|xxx|todo).*)",
-    re.IGNORECASE,
+from citation_common import (
+    CJK_RE,
+    CN_SURNAME_PINYIN,
+    DOI_EXTRACT_RE,
+    DOI_VALID_RE,
+    SUSPICIOUS_DOI_RE,
+    extract_doi_from_text,
+    first_author_surname,
+    is_formal_doi,
+    is_suspicious_doi,
+    normalize_doi,
 )
+
 ARXIV_RE = re.compile(r"arxiv[:/\s.]*(\d{4}\.\d{4,5}(?:v\d+)?|[a-z\-]+/\d{7})", re.IGNORECASE)
 
 PREPRINT_VENUES = (
@@ -104,112 +113,6 @@ PART_PATTERNS = [
 
 STOPWORDS_EN = {"a", "an", "the", "of", "for", "and", "in", "on", "to", "with", "toward", "towards", "via", "by"}
 
-# Common Chinese surname romanization table for bilingual CN/EN author matching
-CN_SURNAME_PINYIN: dict[str, set[str]] = {
-    "王": {"wang"},
-    "李": {"li", "lee"},
-    "张": {"zhang", "chang"},
-    "刘": {"liu", "lau"},
-    "陈": {"chen", "chan"},
-    "杨": {"yang", "yeung"},
-    "黄": {"huang", "wong"},
-    "赵": {"zhao", "chao"},
-    "吴": {"wu", "ng"},
-    "周": {"zhou", "chou", "chow"},
-    "徐": {"xu", "hsu"},
-    "孙": {"sun"},
-    "马": {"ma"},
-    "朱": {"zhu", "chu"},
-    "胡": {"hu"},
-    "郭": {"guo", "kwok", "kuo"},
-    "何": {"he", "ho"},
-    "高": {"gao", "kao"},
-    "林": {"lin", "lam"},
-    "罗": {"luo", "lo"},
-    "郑": {"zheng", "cheng"},
-    "梁": {"liang", "leung"},
-    "谢": {"xie", "hsieh"},
-    "宋": {"song", "sung"},
-    "唐": {"tang"},
-    "许": {"xu", "hui"},
-    "韩": {"han"},
-    "冯": {"feng", "fung"},
-    "邓": {"deng", "tang"},
-    "曹": {"cao", "tsao"},
-    "彭": {"peng"},
-    "曾": {"zeng", "tsang"},
-    "肖": {"xiao", "hsiao"},
-    "田": {"tian"},
-    "董": {"dong"},
-    "袁": {"yuan"},
-    "潘": {"pan"},
-    "于": {"yu"},
-    "蒋": {"jiang", "chiang"},
-    "蔡": {"cai", "tsai"},
-    "余": {"yu"},
-    "杜": {"du", "tu"},
-    "叶": {"ye", "yip"},
-    "程": {"cheng"},
-    "苏": {"su"},
-    "魏": {"wei"},
-    "吕": {"lv", "lu", "lyu"},
-    "丁": {"ding"},
-    "任": {"ren"},
-    "沈": {"shen"},
-    "姚": {"yao"},
-    "卢": {"lu"},
-    "姜": {"jiang"},
-    "崔": {"cui", "tsui"},
-    "钟": {"zhong", "chung"},
-    "谭": {"tan", "tam"},
-    "陆": {"lu"},
-    "汪": {"wang"},
-    "范": {"fan"},
-    "金": {"jin", "kim"},
-    "石": {"shi"},
-    "廖": {"liao"},
-    "贾": {"jia"},
-    "夏": {"xia"},
-    "韦": {"wei"},
-    "付": {"fu"},
-    "方": {"fang"},
-    "白": {"bai"},
-    "邹": {"zou"},
-    "孟": {"meng"},
-    "熊": {"xiong"},
-    "秦": {"qin"},
-    "邱": {"qiu"},
-    "江": {"jiang"},
-    "尹": {"yin"},
-    "薛": {"xue"},
-    "闫": {"yan"},
-    "段": {"duan"},
-    "雷": {"lei"},
-    "侯": {"hou"},
-    "龙": {"long"},
-    "史": {"shi"},
-    "陶": {"tao"},
-    "黎": {"li"},
-    "贺": {"he"},
-    "顾": {"gu", "ku"},
-    "毛": {"mao"},
-    "郝": {"hao"},
-    "龚": {"gong"},
-    "邵": {"shao"},
-    "万": {"wan"},
-    "钱": {"qian"},
-    "严": {"yan"},
-    "覃": {"qin"},
-    "武": {"wu"},
-    "戴": {"dai"},
-    "莫": {"mo"},
-    "孔": {"kong"},
-    "向": {"xiang"},
-    "汤": {"tang"},
-    "牛": {"niu"},
-}
-
-
 def has_cjk(text: str) -> bool:
     return bool(CJK_RE.search(text or ""))
 
@@ -243,25 +146,6 @@ def clean_latex_text(text: str) -> str:
     s = s.replace("{", "").replace("}", "")
     s = re.sub(r"\s+", " ", s).strip()
     return s
-
-
-def normalize_doi(raw_doi: str) -> str:
-    if not raw_doi:
-        return ""
-    s = raw_doi.strip()
-    s = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", s, flags=re.IGNORECASE)
-    s = re.sub(r"^doi\s*[:：]\s*", "", s, flags=re.IGNORECASE)
-    s = s.strip().rstrip(".,;；。")
-    return s.lower()
-
-
-def extract_doi_from_text(text: str) -> str:
-    if not text:
-        return ""
-    m = DOI_EXTRACT_RE.search(text)
-    if not m:
-        return ""
-    return normalize_doi(m.group(1))
 
 
 def extract_arxiv_id(*fields: str) -> str:
@@ -709,32 +593,18 @@ def parse_ris_content(text: str, source_file: str) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------------
 def parse_percent_tagged_content(text: str, source_file: str, default_format: str = "endnote") -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
-    blocks = re.split(r"\n\s*\n+", text.strip())
     idx_in_file = 0
 
-    for block in blocks:
-        tags: dict[str, list[str]] = {}
-        last_tag = ""
-        for line in block.splitlines():
-            m = re.match(r"^%([0-9A-Za-z!+@])\s+(.*)$", line.strip())
-            if m:
-                t, v = m.group(1), m.group(2).strip()
-                # If %0 appears mid-block after another %T, flush first
-                if t == "0" and ("T" in tags or "0" in tags):
-                    break
-                tags.setdefault(t, []).append(v)
-                last_tag = t
-            elif line.strip() and last_tag:
-                tags[last_tag][-1] += " " + line.strip()
-
+    def _flush_tags(tags: dict[str, list[str]]) -> None:
+        nonlocal idx_in_file
         if not tags or "T" not in tags:
-            continue
+            return
         idx_in_file += 1
         raw_type = (tags.get("0") or ["Journal Article"])[0]
         fmt = "cnki_tagged" if ("W" in tags and "CNKI" in " ".join(tags["W"]).upper()) or ("0" not in tags) else default_format
 
-        raw_title = " ".join(tags.get("T") or [""]).strip()
-        title_alt = " ".join(tags.get("!") or tags.get("O") or [""]).strip()
+        raw_title = re.sub(r"\s+", " ", " ".join(tags.get("T") or [""])).strip()
+        title_alt = re.sub(r"\s+", " ", " ".join(tags.get("!") or tags.get("O") or [""])).strip()
         raw_authors: list[str] = []
         for a_line in tags.get("A") or []:
             if has_cjk(a_line) and any(sep in a_line for sep in (";", "；", ",", "，", "、")):
@@ -743,9 +613,9 @@ def parse_percent_tagged_content(text: str, source_file: str, default_format: st
                 raw_authors.append(a_line)
         authors = [a for a in (parse_single_author(x) for x in raw_authors) if a]
 
-        venue = " ".join(tags.get("J") or tags.get("B") or tags.get("S") or [""]).strip()
-        publisher = " ".join(tags.get("I") or [""]).strip()
-        address = " ".join(tags.get("C") or [""]).strip()
+        venue = re.sub(r"\s+", " ", " ".join(tags.get("J") or tags.get("B") or tags.get("S") or [""])).strip()
+        publisher = re.sub(r"\s+", " ", " ".join(tags.get("I") or [""])).strip()
+        address = re.sub(r"\s+", " ", " ".join(tags.get("C") or [""])).strip()
         if not venue and raw_type.lower() == "thesis" and publisher:
             venue = publisher
         year = parse_year((tags.get("D") or [""])[0])
@@ -757,7 +627,7 @@ def parse_percent_tagged_content(text: str, source_file: str, default_format: st
         arxiv_id = extract_arxiv_id(venue, doi, url)
         etype = infer_entry_type(raw_type, venue=venue, doi=doi, arxiv_id=arxiv_id, url=url)
         orig_key = (tags.get("F") or tags.get("M") or [f"{fmt}_{idx_in_file}"])[0].strip()
-        abstract = " ".join(tags.get("X") or [""]).strip()
+        abstract = re.sub(r"\s+", " ", " ".join(tags.get("X") or [""])).strip()
         kw_lines = tags.get("K") or []
         keywords = [k.strip() for k in re.split(r"[;；,，]", ";".join(kw_lines)) if k.strip()]
 
@@ -790,6 +660,30 @@ def parse_percent_tagged_content(text: str, source_file: str, default_format: st
                 "note": " ".join(tags.get("Z") or [""]).strip(),
             }
         )
+
+    tags: dict[str, list[str]] = {}
+    last_tag = ""
+    for raw_line in text.splitlines():
+        s = raw_line.strip()
+        if not s:
+            if tags:
+                _flush_tags(tags)
+                tags = {}
+                last_tag = ""
+            continue
+        m = re.match(r"^%([0-9A-Za-z!+@])\s+(.*)$", s)
+        if m:
+            t, v = m.group(1), m.group(2).strip()
+            # Flush previous record on consecutive %0 or repeated %T (when %0 is omitted)
+            if (t == "0" and tags) or (t == "T" and "T" in tags and "0" not in tags):
+                _flush_tags(tags)
+                tags = {}
+            tags.setdefault(t, []).append(v)
+            last_tag = t
+        elif last_tag and last_tag in tags:
+            tags[last_tag][-1] += " " + s
+    if tags:
+        _flush_tags(tags)
     return records
 
 
@@ -900,23 +794,21 @@ def parse_gbt_formatted_line(line: str, source_file: str, idx_in_file: int) -> d
 
 def parse_cnki_kv_blocks(text: str, source_file: str) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
-    blocks = re.split(r"\n\s*\n+", text.strip())
     idx = 0
-    for block in blocks:
-        kv: dict[str, str] = {}
-        for line in block.splitlines():
-            m = re.match(r"^([A-Za-z]+(?:-[^:：]+)?)\s*[:：]\s*(.*)$", line.strip())
-            if m:
-                k = m.group(1).split("-")[0].strip().lower()
-                kv[k] = m.group(2).strip()
+
+    def _flush_kv(kv: dict[str, str]) -> None:
+        nonlocal idx
         if "title" not in kv:
-            continue
+            return
+        # Guard against non-bibliography note/rubric files that only have Title + Author without venue/year/db
+        if not any(k in kv for k in ("source", "journal", "teacher", "srcdatabase", "year", "pubtime", "doi", "volume", "page", "pages", "issn")):
+            return
         idx += 1
-        title = kv.get("title", "")
-        title_alt = kv.get("entitle") or kv.get("trans_title") or ""
+        title = re.sub(r"\s+", " ", kv.get("title", "")).strip()
+        title_alt = re.sub(r"\s+", " ", kv.get("entitle") or kv.get("trans_title") or "").strip()
         raw_auth = [x.strip() for x in re.split(r"[;；,，、]", kv.get("author", "")) if x.strip()]
         authors = [a for a in (parse_single_author(x) for x in raw_auth) if a]
-        venue = kv.get("source") or kv.get("journal") or kv.get("teacher") or ""
+        venue = re.sub(r"\s+", " ", kv.get("source") or kv.get("journal") or kv.get("teacher") or "").strip()
         raw_db = kv.get("srcdatabase", "")
         raw_type = "thesis" if ("学位" in raw_db or "博" in raw_db or "硕" in raw_db) else ("conference" if "会议" in raw_db else "journal")
         doi = normalize_doi(kv.get("doi", ""))
@@ -948,24 +840,89 @@ def parse_cnki_kv_blocks(text: str, source_file: str) -> list[dict[str, Any]]:
                 "url": url,
                 "access_date": "",
                 "patent_number": "",
-                "abstract": kv.get("summary") or kv.get("abstract") or "",
+                "abstract": re.sub(r"\s+", " ", kv.get("summary") or kv.get("abstract") or "").strip(),
                 "keywords": keywords,
                 "note": "",
             }
         )
+
+    kv: dict[str, str] = {}
+    last_k = ""
+    for raw_line in text.splitlines():
+        s = raw_line.strip()
+        if not s:
+            if kv:
+                _flush_kv(kv)
+                kv = {}
+                last_k = ""
+            continue
+        m = re.match(r"^([A-Za-z]+(?:-[^:：]+)?)\s*[:：]\s*(.*)$", s)
+        if m:
+            k = m.group(1).split("-")[0].strip().lower()
+            v = m.group(2).strip()
+            if k in {"srcdatabase", "title"} and k in kv and "title" in kv:
+                _flush_kv(kv)
+                kv = {}
+            kv[k] = v
+            last_k = k
+        elif last_k and last_k in kv:
+            kv[last_k] = (kv[last_k] + " " + s).strip()
+    if kv:
+        _flush_kv(kv)
     return records
 
 
 # ---------------------------------------------------------------------------
 # 5. CSL-JSON / JSON List Parser
 # ---------------------------------------------------------------------------
-def parse_json_content(text: str, source_file: str) -> list[dict[str, Any]]:
+_NON_BIB_JSON_KEYS = {
+    "output_contract",
+    "case_id",
+    "links",
+    "claim_citation_links",
+    "findings",
+    "renumber_mapping",
+    "bibliography_ledger",
+}
+_STRONG_BIB_KEYS = {
+    "doi", "DOI", "container-title", "journal", "booktitle", "issued",
+    "volume", "publisher", "arxiv_id", "eprint",
+}
+_CSL_BIB_TYPES = {
+    "article", "article-journal", "article-magazine", "article-newspaper",
+    "paper-conference", "conference", "inproceedings", "book", "chapter",
+    "inbook", "incollection", "thesis", "phdthesis", "mastersthesis",
+    "report", "techreport", "patent", "standard", "webpage", "preprint", "unpublished",
+}
+
+
+def _is_bib_item_dict(item: dict[str, Any]) -> bool:
+    if not any(k in item for k in ("title", "title_zh", "title_en", "title_alt")):
+        return False
+    if any(k in item for k in _STRONG_BIB_KEYS):
+        return True
+    has_auth = bool(item.get("author") or item.get("authors"))
+    has_year = bool(item.get("year") or item.get("date"))
+    raw_type = str(item.get("type") or item.get("entry_type") or "").strip().lower()
+    if has_auth and has_year:
+        return True
+    if raw_type in _CSL_BIB_TYPES and (has_year or has_auth):
+        return True
+    return False
+
+
+def parse_json_content(text: str, source_file: str, diagnostics: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     try:
         data = json.loads(text)
-    except Exception:
+    except json.JSONDecodeError as exc:
+        if diagnostics is not None:
+            diagnostics.append({"file": source_file, "status": "failed", "reason": f"malformed_json: {exc}"})
         return []
-    bib_keys = {"title", "title_zh", "title_en", "title_alt", "doi", "DOI", "author", "authors", "container-title", "journal", "booktitle"}
     if isinstance(data, dict):
+        if any(k in data for k in _NON_BIB_JSON_KEYS):
+            if diagnostics is not None:
+                diagnostics.append({"file": source_file, "status": "skipped", "reason": "non_bibliography_harness_json"})
+            return []
         if any(isinstance(data.get(k), list) for k in ("entries", "references", "items", "bibliography", "records")):
             items = (
                 data.get("entries")
@@ -975,9 +932,11 @@ def parse_json_content(text: str, source_file: str) -> list[dict[str, Any]]:
                 or data.get("records")
                 or []
             )
-        elif any(k in data for k in bib_keys) and "output_contract" not in data and "links" not in data:
+        elif _is_bib_item_dict(data):
             items = [data]
         else:
+            if diagnostics is not None:
+                diagnostics.append({"file": source_file, "status": "skipped", "reason": "json_lacks_bibliographic_fields"})
             return []
     elif isinstance(data, list):
         items = data
@@ -986,7 +945,7 @@ def parse_json_content(text: str, source_file: str) -> list[dict[str, Any]]:
 
     records: list[dict[str, Any]] = []
     for idx, item in enumerate(items, start=1):
-        if not isinstance(item, dict) or not any(k in item for k in bib_keys):
+        if not isinstance(item, dict) or not _is_bib_item_dict(item):
             continue
         title = clean_latex_text(str(item.get("title") or item.get("title_zh") or ""))
         title_alt = clean_latex_text(str(item.get("title_alt") or item.get("title_en") or item.get("original-title") or ""))
@@ -1075,43 +1034,96 @@ def parse_json_content(text: str, source_file: str) -> list[dict[str, Any]]:
     return records
 
 
-def parse_any_bib_file(path: Path) -> list[dict[str, Any]]:
+def _looks_like_prose_document(text: str) -> bool:
+    """Detect prose/manuscript/instruction .txt files so they are never ingested as bibliography sources."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        return False
+    has_bib_signature = bool(
+        re.search(r"^\s*@\w+\s*[({]|^(?:TY\s*-|%T\s+|SrcDatabase(?:-来源库)?\s*[:：])", text, re.MULTILINE)
+    )
+    if has_bib_signature:
+        return False
+    # If file has Markdown headings or prose paragraphs before a References heading, treat as manuscript/notes
+    if any(re.match(r"^#{1,4}\s+", ln) for ln in lines):
+        return True
+    gbt_lines = sum(1 for ln in lines if re.search(r"\[[A-Z]{1,2}(?:/OL)?\]\.", ln))
+    return gbt_lines == 0 or (gbt_lines / len(lines) < 0.4 and len(lines) >= 2)
+
+
+def parse_any_bib_file(path: Path, diagnostics: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Auto-detect and parse single or mixed-format bibliography files."""
-    text = path.read_text(encoding="utf-8-sig", errors="replace")
     src = path.name
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as exc:
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+        if diagnostics is not None:
+            diagnostics.append({"file": src, "status": "warning", "reason": f"utf8_decode_fallback: {exc}"})
+
     suffix = path.suffix.lower()
 
     if suffix == ".json":
-        return parse_json_content(text, src)
+        recs = parse_json_content(text, src, diagnostics=diagnostics)
+        if recs and diagnostics is not None:
+            diagnostics.append({"file": src, "status": "accepted", "records": len(recs)})
+        return recs
     if suffix == ".bib":
-        return parse_bibtex_content(text, src)
+        recs = parse_bibtex_content(text, src)
+        if diagnostics is not None:
+            diagnostics.append({"file": src, "status": "accepted" if recs else "empty", "records": len(recs)})
+        return recs
     if suffix == ".ris":
-        return parse_ris_content(text, src)
+        recs = parse_ris_content(text, src)
+        if diagnostics is not None:
+            diagnostics.append({"file": src, "status": "accepted" if recs else "empty", "records": len(recs)})
+        return recs
     if suffix in {".enw", ".ciw"}:
-        return parse_percent_tagged_content(text, src, default_format="endnote")
+        recs = parse_percent_tagged_content(text, src, default_format="endnote")
+        if diagnostics is not None:
+            diagnostics.append({"file": src, "status": "accepted" if recs else "empty", "records": len(recs)})
+        return recs
 
-    # Mixed or .txt / .cnki file: dispatch section by section or try all detectors!
+    if _looks_like_prose_document(text):
+        if diagnostics is not None:
+            diagnostics.append({"file": src, "status": "skipped", "reason": "looks_like_prose_or_manuscript"})
+        return []
+
+    # Mixed or .txt / .cnki file: dispatch structured formats and also parse standalone GB/T lines outside blocks
     records: list[dict[str, Any]] = []
-    if re.search(r"@\w+\s*[({]", text):
+    if re.search(r"(?m)^\s*@\w+\s*[({]", text):
         records.extend(parse_bibtex_content(text, src))
     if re.search(r"(?m)^TY\s*-\s*", text):
         records.extend(parse_ris_content(text, src))
     if re.search(r"(?m)^%T\s+", text):
         records.extend(parse_percent_tagged_content(text, src, default_format="cnki_tagged"))
-    if re.search(r"(?m)^Title(?:-题名)?\s*[:：]", text):
+    if re.search(r"(?m)^(?:Title(?:-题名)?|SrcDatabase(?:-来源库)?)\s*[:：]", text):
         records.extend(parse_cnki_kv_blocks(text, src))
 
-    # Also check formatted GB/T 7714 lines (e.g. "[1] 作者. 题名[J]. ...")
+    existing_titles = {normalize_title_for_match(r.get("title", "")) for r in records if r.get("title")}
     line_idx = 0
+    in_bib_or_ris = False
     for line in text.splitlines():
         s = line.strip()
-        if not s or s.startswith(("#", "%", "@", "TY ", "ER ")):
+        if not s:
+            in_bib_or_ris = False
+            continue
+        if s.startswith(("@", "TY  -", "TY -", "%")) or re.match(r"^[A-Za-z]+(?:-[^:：]+)?\s*[:：]", s):
+            in_bib_or_ris = True
+            continue
+        if s.startswith("ER  -") or s == "}":
+            in_bib_or_ris = False
+            continue
+        if in_bib_or_ris or s.startswith("#"):
             continue
         if re.search(r"\[[A-Z]{1,2}(?:/OL)?\]\.", s):
             line_idx += 1
             parsed_line = parse_gbt_formatted_line(s, src, line_idx)
-            if parsed_line:
+            if parsed_line and normalize_title_for_match(parsed_line.get("title", "")) not in existing_titles:
                 records.append(parsed_line)
+
+    if diagnostics is not None:
+        diagnostics.append({"file": src, "status": "accepted" if records else "empty", "records": len(records)})
     return records
 
 
@@ -1159,13 +1171,6 @@ def title_similarity(t1: str, t2: str) -> float:
     return 0.55 * seq_ratio + 0.45 * jaccard
 
 
-def first_author_surname(rec: dict[str, Any]) -> str:
-    authors = rec.get("authors") or []
-    if not authors:
-        return ""
-    return unicodedata.normalize("NFKC", str(authors[0].get("family") or "")).lower().strip()
-
-
 def authors_compatible(a: dict[str, Any], b: dict[str, Any]) -> bool:
     fa = first_author_surname(a)
     fb = first_author_surname(b)
@@ -1181,17 +1186,11 @@ def authors_compatible(a: dict[str, Any], b: dict[str, Any]) -> bool:
     return False
 
 
-def is_formal_doi(doi: str) -> bool:
-    if not doi:
-        return False
-    return not doi.startswith("10.48550/arxiv")
-
-
 def evaluate_pair(a: dict[str, Any], b: dict[str, Any]) -> tuple[bool, dict[str, Any] | None, dict[str, Any] | None]:
     """Return (should_merge, merge_decision, near_miss_record)."""
     doi_a, doi_b = a.get("doi", ""), b.get("doi", "")
-    formal_doi_a = doi_a if is_formal_doi(doi_a) and DOI_VALID_RE.match(doi_a) and not SUSPICIOUS_DOI_RE.match(doi_a) else ""
-    formal_doi_b = doi_b if is_formal_doi(doi_b) and DOI_VALID_RE.match(doi_b) and not SUSPICIOUS_DOI_RE.match(doi_b) else ""
+    formal_doi_a = doi_a if is_formal_doi(doi_a) and not is_suspicious_doi(doi_a) else ""
+    formal_doi_b = doi_b if is_formal_doi(doi_b) and not is_suspicious_doi(doi_b) else ""
 
     sim_primary = title_similarity(a.get("title", ""), b.get("title", ""))
     sim_bilingual = max(
@@ -1218,16 +1217,27 @@ def evaluate_pair(a: dict[str, Any], b: dict[str, Any]) -> tuple[bool, dict[str,
             },
         )
 
-    # Rule 1: Exact formal DOI match
+    # Rule 1: Exact normalized formal DOI match (with conflict guard on grossly mismatched metadata)
     if formal_doi_a and formal_doi_b:
         if formal_doi_a == formal_doi_b:
+            if best_sim < 0.35 and not same_auth and a.get("language") == b.get("language"):
+                return (
+                    False,
+                    None,
+                    {
+                        "pair": [a["raw_id"], b["raw_id"]],
+                        "titles": [a.get("title", ""), b.get("title", "")],
+                        "reason": "doi_title_author_conflict",
+                        "detail": f"Identical DOI string ({formal_doi_a}), but title similarity {best_sim:.2f} < 0.35 and first authors differ; kept separate for manual review.",
+                    },
+                )
             rule = "bilingual_doi_counterpart" if a.get("language") != b.get("language") else "exact_doi_match"
             return (
                 True,
                 {
                     "rule": rule,
                     "confidence": 1.0,
-                    "detail": f"Identical verified DOI ({formal_doi_a}).",
+                    "detail": f"Identical normalized DOI string ({formal_doi_a}; unverified externally).",
                 },
                 None,
             )
@@ -1261,7 +1271,7 @@ def evaluate_pair(a: dict[str, Any], b: dict[str, Any]) -> tuple[bool, dict[str,
     # Rule 3: Preprint <-> Formal journal/conference publication upgrade
     is_pre_a = a.get("entry_type") == "preprint" or bool(ax_a and not formal_doi_a)
     is_pre_b = b.get("entry_type") == "preprint" or bool(ax_b and not formal_doi_b)
-    if is_pre_a != is_pre_b and same_auth and best_sim >= 0.85 and year_diff <= 2:
+    if is_pre_a != is_pre_b and same_auth and best_sim >= 0.85 and year_diff <= 2 and bool(part_a) == bool(part_b):
         return (
             True,
             {
@@ -1272,8 +1282,9 @@ def evaluate_pair(a: dict[str, Any], b: dict[str, Any]) -> tuple[bool, dict[str,
             None,
         )
 
-    # Rule 4: Bilingual counterpart match via translated title or shared bibliographic locus
+    # Rule 4: Bilingual counterpart match via translated title or shared bibliographic locus (with compatible venue)
     if a.get("language") != b.get("language"):
+        venue_sim = title_similarity(a.get("venue", ""), b.get("venue", ""))
         same_locus = (
             same_auth
             and ya
@@ -1282,6 +1293,7 @@ def evaluate_pair(a: dict[str, Any], b: dict[str, Any]) -> tuple[bool, dict[str,
             and a.get("volume") == b.get("volume")
             and a.get("pages")
             and a.get("pages").split("-")[0] == b.get("pages", "").split("-")[0]
+            and venue_sim >= 0.70
         )
         if sim_bilingual >= 0.86 or same_locus:
             return (
@@ -1292,14 +1304,14 @@ def evaluate_pair(a: dict[str, Any], b: dict[str, Any]) -> tuple[bool, dict[str,
                     "detail": (
                         f"Bilingual CN/EN counterpart matched via translated title similarity ({sim_bilingual:.2f})"
                         if sim_bilingual >= 0.86
-                        else f"Bilingual CN/EN counterpart matched via author+year({ya})+vol({a.get('volume')})+page({a.get('pages')})."
+                        else f"Bilingual CN/EN counterpart matched via author+year({ya})+venue+vol({a.get('volume')})+page({a.get('pages')})."
                     ),
                 },
                 None,
             )
 
     # Rule 5: Cross-database duplicate export (same title + same first author + compatible year)
-    if sim_primary >= 0.90 and same_auth and (not ya or not yb or ya == yb):
+    if sim_primary >= 0.90 and same_auth and (not ya or not yb or ya == yb) and bool(part_a) == bool(part_b):
         return (
             True,
             {
@@ -1364,7 +1376,7 @@ def audit_entry_metadata(entry: dict[str, Any]) -> list[dict[str, str]]:
     year = entry.get("year", "")
 
     if doi:
-        if not DOI_VALID_RE.match(doi) or SUSPICIOUS_DOI_RE.match(doi):
+        if is_suspicious_doi(doi):
             issues.append(
                 {
                     "code": "suspicious_or_malformed_doi",
@@ -1640,6 +1652,17 @@ def render_dedup_report_md(library: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+_NON_BIB_FILENAMES = {
+    "task.md", "skill.md", "submission.md", "readme.md", "case.json", "result.json",
+    "renumber_mapping.json", "citation_audit.json", "claim_citation_links.json",
+    "prescan_report.json", "clean_library.json", "citation_audit.md", "dedup_report.md",
+}
+_NON_BIB_PREFIXES = (
+    "draft", "manuscript", "task", "rubric", "prompt", "readme", "notes",
+    "paper_meta", "case_", "result_", "config", "schema",
+)
+
+
 def collect_input_files(inputs: list[str]) -> list[Path]:
     supported = {".bib", ".ris", ".enw", ".ciw", ".txt", ".cnki", ".json"}
     files: list[Path] = []
@@ -1650,11 +1673,49 @@ def collect_input_files(inputs: list[str]) -> list[Path]:
         elif p.is_dir():
             for child in sorted(p.rglob("*")):
                 if child.is_file() and child.suffix.lower() in supported:
-                    # Skip non-bibliography harness files like task.md / case.json / result.json
-                    if child.name.lower() in {"task.md", "skill.md", "submission.md", "readme.md", "case.json", "result.json", "renumber_mapping.json", "citation_audit.json", "claim_citation_links.json"}:
+                    name_low = child.name.lower()
+                    if name_low in _NON_BIB_FILENAMES:
+                        continue
+                    if child.suffix.lower() in {".txt", ".json"} and name_low.startswith(_NON_BIB_PREFIXES):
                         continue
                     files.append(child)
     return files
+
+
+def _candidate_pairs(raw_records: list[dict[str, Any]]) -> list[tuple[int, int]]:
+    """Generate candidate index pairs via blocking keys for large N; exhaustive for N <= 200."""
+    n = len(raw_records)
+    if n <= 200:
+        return [(i, j) for i in range(n) for j in range(i + 1, n)]
+    buckets: dict[str, list[int]] = {}
+    for idx, rec in enumerate(raw_records):
+        doi = (rec.get("doi") or "").strip().lower()
+        if doi:
+            buckets.setdefault(f"doi:{doi}", []).append(idx)
+        ax = (rec.get("arxiv_id") or "").strip().lower()
+        if ax:
+            buckets.setdefault(f"ax:{ax}", []).append(idx)
+        fa = first_author_surname(rec)
+        yr = rec.get("year") or ""
+        if fa:
+            fa_norm = sorted(CN_SURNAME_PINYIN[fa])[0] if fa in CN_SURNAME_PINYIN else fa
+            buckets.setdefault(f"ay:{fa_norm}:{yr}", []).append(idx)
+            buckets.setdefault(f"auth:{fa_norm}", []).append(idx)
+        for tfield in (rec.get("title") or "", rec.get("title_alt") or ""):
+            nt = normalize_title_for_match(tfield)
+            if nt:
+                buckets.setdefault(f"t:{nt[:24]}", []).append(idx)
+                words = [w for w in nt.split() if len(w) >= 5][:3]
+                for w in words:
+                    buckets.setdefault(f"w:{w}", []).append(idx)
+    pairs: set[tuple[int, int]] = set()
+    for idxs in buckets.values():
+        if 1 < len(idxs) <= 120:
+            for a_i in range(len(idxs)):
+                for b_i in range(a_i + 1, len(idxs)):
+                    i, j = idxs[a_i], idxs[b_i]
+                    pairs.add((i, j) if i < j else (j, i))
+    return sorted(pairs)
 
 
 def main() -> int:
@@ -1668,8 +1729,9 @@ def main() -> int:
 
     files = collect_input_files(args.inputs)
     raw_records: list[dict[str, Any]] = []
+    ingestion_diagnostics: list[dict[str, Any]] = []
     for fpath in files:
-        parsed = parse_any_bib_file(fpath)
+        parsed = parse_any_bib_file(fpath, diagnostics=ingestion_diagnostics)
         raw_records.extend(parsed)
 
     for idx, rec in enumerate(raw_records, start=1):
@@ -1690,14 +1752,13 @@ def main() -> int:
 
     # First pass: record explicit pairwise vetoes and positive merges
     positive_pairs: list[tuple[int, int, dict[str, Any]]] = []
-    for i in range(n):
-        for j in range(i + 1, n):
-            should_merge, decision, near_miss = evaluate_pair(raw_records[i], raw_records[j])
-            if near_miss:
-                near_misses.append(near_miss)
-                vetoed_pairs.add((i, j))
-            elif should_merge and decision:
-                positive_pairs.append((i, j, decision))
+    for i, j in _candidate_pairs(raw_records):
+        should_merge, decision, near_miss = evaluate_pair(raw_records[i], raw_records[j])
+        if near_miss:
+            near_misses.append(near_miss)
+            vetoed_pairs.add((i, j))
+        elif should_merge and decision:
+            positive_pairs.append((i, j, decision))
 
     for i, j, decision in positive_pairs:
         ri, rj = find(i), find(j)
@@ -1738,6 +1799,7 @@ def main() -> int:
 
     # Build lookup map from every raw_id / original_key / source_index / canonical citekey -> ref_id
     alias_to_ref_id: dict[str, str] = {}
+    numeric_owners: dict[str, set[str]] = {}
     for entry in canonical_entries:
         rid = entry["ref_id"]
         alias_to_ref_id[rid] = rid
@@ -1745,16 +1807,28 @@ def main() -> int:
         for m in entry["merged_from"]:
             alias_to_ref_id[m["raw_id"]] = rid
             if m["original_key"]:
-                # Preserve first-seen mapping if numeric keys collide across multiple files, plus file-qualified key
-                alias_to_ref_id.setdefault(str(m["original_key"]), rid)
-                alias_to_ref_id[f"{m['source_file']}::{m['original_key']}"] = rid
-            alias_to_ref_id.setdefault(str(m["source_index"]), rid)
-            alias_to_ref_id[f"{m['source_file']}::{m['source_index']}"] = rid
+                ok = str(m["original_key"])
+                if ok.isdigit():
+                    numeric_owners.setdefault(ok, set()).add(rid)
+                else:
+                    alias_to_ref_id.setdefault(ok, rid)
+                alias_to_ref_id[f"{m['source_file']}::{ok}"] = rid
+            si = str(m["source_index"])
+            numeric_owners.setdefault(si, set()).add(rid)
+            alias_to_ref_id[f"{m['source_file']}::{si}"] = rid
+
+    ambiguous_numeric_keys: list[str] = sorted(k for k, owners in numeric_owners.items() if len(owners) > 1)
+    for num_k, owners in numeric_owners.items():
+        if len(owners) == 1:
+            alias_to_ref_id.setdefault(num_k, next(iter(owners)))
+
+    actual_source_files = sorted({m["source_file"] for e in canonical_entries for m in e["merged_from"]})
 
     library = {
         "schema_version": "1.0",
         "summary": {
-            "source_files": [f.name for f in files],
+            "source_files": actual_source_files,
+            "scanned_candidate_files": [f.name for f in files],
             "raw_entry_count": len(raw_records),
             "canonical_entry_count": len(canonical_entries),
             "merged_duplicate_count": len(raw_records) - len(canonical_entries),
@@ -1764,7 +1838,9 @@ def main() -> int:
         },
         "entries": canonical_entries,
         "alias_to_ref_id": alias_to_ref_id,
+        "ambiguous_numeric_keys": ambiguous_numeric_keys,
         "near_miss_non_merged": near_misses,
+        "ingestion_diagnostics": ingestion_diagnostics,
     }
 
     out_json = Path(args.out_json)

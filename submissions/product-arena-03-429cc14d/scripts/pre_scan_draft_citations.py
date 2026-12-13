@@ -14,19 +14,30 @@ Deterministically diagnoses all four core citation challenges in one fast pass:
 
 from __future__ import annotations
 
+import sys
+
+sys.dont_write_bytecode = True
+
 import argparse
 import json
 import re
-import sys
 from pathlib import Path
 from typing import Any
 
-
-CIT_MARKER_RE = re.compile(
-    r"\\cite[a-zA-Z]*\*?(?:\[[^\]]*\])*\{([^}]+)\}|"
-    r"(?:\^|<sup>)?\[([1-9]\d*(?:\s*[,，;；–\-—~～]\s*[1-9]\d*)*|@[A-Za-z0-9_:\-.;\s]+|REF-\d{3}(?:\s*[,;]\s*REF-\d{3})*)\](?:\^|</sup>)?|"
-    r"\(([A-Z][A-Za-z'`\-]+(?:\s+et\s+al\.)?,\s*(?:19|20)\d{2}[a-z]?(?:\s*;[^)]+)?)\)"
+from citation_common import (
+    APPENDIX_HEADING_MD_RE,
+    build_old_ref_map_from_draft,
+    compute_multiline_mask_flags,
+    normalize_doi,
+    resolve_citation_token,
+    scan_line_citations,
+    split_manuscript_and_old_refs,
+    split_sentences_preserve,
+    tokenize_keywords,
 )
+from ingest_and_dedup_bib import title_similarity
+
+
 MULTI_CIT_DUMP_RE = re.compile(
     r"(?:\[\s*(\d+)\s*[-–—]\s*(\d+)\s*\]|\[\s*(\d+(?:\s*,\s*\d+){3,})\s*\])\s*[。.]?\s*$"
 )
@@ -41,68 +52,6 @@ QUANT_CLAIM_RE = re.compile(
     r"\b\d+(?:\.\d+)?\s*(?:%|kPa|MPa|kV|V|Hz|mm/s|m/s|cm|mm|N|g|kg|ms|s|°C)\b",
     re.IGNORECASE,
 )
-STOPWORDS = {
-    "the", "and", "for", "with", "that", "this", "from", "using", "based", "study",
-    "paper", "method", "approach", "results", "show", "shows", "their", "these",
-    "have", "been", "into", "under", "across", "between", "such", "more", "than",
-    "were", "which", "when", "where", "while", "also", "over", "each", "both",
-}
-REF_HEADING_RE = re.compile(
-    r"^(?:#{1,4}\s*(?:参考文献|References|Bibliography|REFERENCE)\b|\\begin\{thebibliography\}|\\section\*?\{(?:References|参考文献)\})",
-    re.IGNORECASE,
-)
-
-
-def tokenize_keywords(text: str) -> set[str]:
-    en = {w.lower() for w in re.findall(r"[A-Za-z][A-Za-z0-9\-]{2,}", text or "") if w.lower() not in STOPWORDS}
-    zh = set(re.findall(r"[\u4e00-\u9fff]{2,}", text or ""))
-    return en | zh
-
-
-def expand_numeric_tokens(spec: str) -> list[str]:
-    out: list[str] = []
-    for part in re.split(r"[,，;；]\s*", spec.strip()):
-        m = re.fullmatch(r"(\d+)\s*[-–—~～]\s*(\d+)", part.strip())
-        if m:
-            a, b = int(m.group(1)), int(m.group(2))
-            if a <= b <= a + 50:
-                out.extend(str(x) for x in range(a, b + 1))
-        elif part.strip():
-            out.append(part.strip())
-    return out
-
-
-def split_sentences_preserve(line: str) -> list[str]:
-    parts = re.split(r"(?<=[.!?。！？])\s+(?=[A-Z\u4e00-\u9fff])", line.strip())
-    return [p.strip() for p in parts if p.strip()]
-
-
-def build_old_ref_map(old_ref_lines: list[str], entries: list[dict[str, Any]]) -> dict[str, str]:
-    """Match numbered old reference lines in draft to canonical ref_ids via DOI or title token overlap."""
-    old_map: dict[str, str] = {}
-    for line in old_ref_lines:
-        m = re.match(r"^\s*\[(\d+)\]\s*(.+)$", line.strip())
-        if not m:
-            continue
-        num, body = m.group(1), m.group(2)
-        body_low = body.lower()
-        best_rid, best_score = None, 0.0
-        body_toks = tokenize_keywords(body)
-        for e in entries:
-            doi = (e.get("doi") or "").lower().strip()
-            if doi and doi in body_low:
-                best_rid, best_score = e["ref_id"], 10.0
-                break
-            t_toks = tokenize_keywords(str(e.get("title") or ""))
-            if not t_toks:
-                continue
-            ov = len(body_toks & t_toks) / max(1, len(t_toks))
-            if ov > best_score:
-                best_score = ov
-                best_rid = e["ref_id"]
-        if best_rid and best_score >= 0.45:
-            old_map[num] = best_rid
-    return old_map
 
 
 def score_entry_against_text(text: str, entry: dict[str, Any]) -> float:
@@ -131,47 +80,28 @@ def score_entry_against_text(text: str, entry: dict[str, Any]) -> float:
     return round(score, 2)
 
 
-def pre_scan_draft(draft_text: str, library: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+def pre_scan_draft(draft_text: str, library: dict[str, Any], is_latex: bool = False) -> tuple[dict[str, Any], dict[str, Any]]:
     entries = library.get("entries") or []
     entry_by_id = {e["ref_id"]: e for e in entries if isinstance(e, dict) and e.get("ref_id")}
     alias_map = dict(library.get("alias_to_ref_id") or {})
+    ambiguous_numeric = set(library.get("ambiguous_numeric_keys") or [])
+    known_keys = {k for k in alias_map.keys() if not str(k).isdigit()} | set(entry_by_id.keys())
 
-    all_lines = draft_text.splitlines()
+    before_refs, _, old_refs_body, after_refs = split_manuscript_and_old_refs(draft_text, is_latex=is_latex)
+    draft_old_map = build_old_ref_map_from_draft(
+        old_refs_body, entries, normalize_doi_fn=normalize_doi, title_similarity_fn=title_similarity
+    )
+
     body_lines: list[tuple[int, str]] = []
-    old_ref_lines: list[str] = []
-    in_refs = False
-    for idx, ln in enumerate(all_lines, start=1):
-        if REF_HEADING_RE.match(ln.strip()):
-            in_refs = True
-            continue
-        if in_refs:
-            old_ref_lines.append(ln)
-        else:
-            body_lines.append((idx, ln))
+    before_lines = before_refs.splitlines()
+    for idx, ln in enumerate(before_lines, start=1):
+        body_lines.append((idx, ln))
+    if after_refs.strip():
+        after_start = len(before_lines) + (len(old_refs_body.splitlines()) + 1 if old_refs_body or _ else 0) + 1
+        for offset, ln in enumerate(after_refs.splitlines()):
+            body_lines.append((after_start + offset, ln))
 
-    draft_old_map = build_old_ref_map(old_ref_lines, entries)
-
-    def resolve_token(tok: str) -> str | None:
-        t = tok.strip().lstrip("@")
-        if t in draft_old_map:
-            return draft_old_map[t]
-        if t in alias_map:
-            return alias_map[t]
-        if t in entry_by_id:
-            return t
-        # Author-year fallback: "Gu et al., 2018"
-        m_ay = re.match(r"^([A-Za-z\u4e00-\u9fff'\-]+).*?(19\d{2}|20\d{2})", t)
-        if m_ay:
-            lead, yr = m_ay.group(1).lower(), m_ay.group(2)
-            for e in entries:
-                if str(e.get("year") or "") != yr:
-                    continue
-                auths = e.get("authors") or []
-                if auths:
-                    a0 = str(auths[0].get("full") if auths[0].get("is_cjk") else auths[0].get("family") or "").lower()
-                    if lead == a0 or lead in a0:
-                        return e["ref_id"]
-        return None
+    mask_flags = compute_multiline_mask_flags([ln for _, ln in body_lines], is_latex=is_latex)
 
     placement_issues: list[dict[str, Any]] = []
     bare_assertions: list[dict[str, Any]] = []
@@ -180,13 +110,20 @@ def pre_scan_draft(draft_text: str, library: dict[str, Any]) -> tuple[dict[str, 
     skeleton_links: list[dict[str, Any]] = []
     claim_seq = 0
 
-    for line_no, raw_line in body_lines:
+    for (line_no, raw_line), is_masked in zip(body_lines, mask_flags):
+        if is_masked:
+            continue
         s = raw_line.strip()
         if not s:
             continue
+        if is_latex and s.startswith("%"):
+            continue
+        if not is_latex and APPENDIX_HEADING_MD_RE.match(raw_line):
+            continue
+
         is_heading = s.startswith("#") or s.startswith("\\section") or s.startswith("\\subsection")
         if is_heading:
-            if CIT_MARKER_RE.search(s):
+            if scan_line_citations(raw_line, is_latex=is_latex, known_keys=known_keys):
                 placement_issues.append(
                     {"code": "CITATION_ON_HEADING", "line": line_no, "text": s[:100]}
                 )
@@ -206,8 +143,8 @@ def pre_scan_draft(draft_text: str, library: dict[str, Any]) -> tuple[dict[str, 
 
         # Sentence-level analysis
         for sent in split_sentences_preserve(s):
-            matches = list(CIT_MARKER_RE.finditer(sent))
-            if not matches:
+            spans = scan_line_citations(sent, is_latex=is_latex, known_keys=known_keys)
+            if not spans:
                 if PRIOR_CLAIM_SIGNAL_RE.search(sent):
                     ranked = sorted(
                         [(score_entry_against_text(sent, e), e) for e in entries],
@@ -228,19 +165,18 @@ def pre_scan_draft(draft_text: str, library: dict[str, Any]) -> tuple[dict[str, 
                     )
                 continue
 
-            for m in matches:
-                raw_marker = m.group(0)
-                inner = m.group(1) or m.group(2) or m.group(3) or ""
-                if m.group(3):
-                    toks = [p.strip() for p in inner.split(";") if p.strip()]
-                elif m.group(1) or "@" in inner or "REF-" in inner:
-                    toks = [p.strip().lstrip("@") for p in re.split(r"[,，;；]\s*", inner) if p.strip()]
-                else:
-                    toks = expand_numeric_tokens(inner)
-
+            for sp in spans:
+                raw_marker = sp["raw"]
+                toks = sp["tokens"]
                 resolved: list[str] = []
                 for tok in toks:
-                    rid = resolve_token(tok)
+                    rid = resolve_citation_token(
+                        tok,
+                        entry_by_id=entry_by_id,
+                        alias_map=alias_map,
+                        draft_old_map=draft_old_map,
+                        ambiguous_numeric_keys=ambiguous_numeric,
+                    )
                     if rid:
                         resolved.append(rid)
                     else:
@@ -261,25 +197,25 @@ def pre_scan_draft(draft_text: str, library: dict[str, Any]) -> tuple[dict[str, 
                     claim_seq += 1
                     e = entry_by_id[rid]
                     sc = score_entry_against_text(sent, e)
-                    verdict_hint = "supported" if sc >= 1.0 else "review_low_overlap"
-                    skeleton_links.append(
-                        {
-                            "claim_id": f"CLAIM-{claim_seq:02d}",
-                            "line": line_no,
-                            "claim_text": sent,
-                            "ref_id": rid,
-                            "citekey": e["citekey"],
-                            "cited_title": e.get("title"),
-                            "lexical_overlap_score": sc,
-                            "support_verdict": "supported" if sc >= 1.0 else "insufficient",
-                            "auto_flag": verdict_hint,
-                            "rationale": (
-                                f"Matches '{e.get('title')}' (overlap_score={sc})."
-                                if sc >= 1.0
-                                else f"Low lexical overlap (score={sc}) with '{e.get('title')}'; verify semantic alignment or mark mismatch."
-                            ),
-                        }
-                    )
+                    verdict_hint = "candidate_match" if sc >= 1.0 else "review_low_overlap"
+                    item: dict[str, Any] = {
+                        "claim_id": f"CLAIM-{claim_seq:02d}",
+                        "line": line_no,
+                        "claim_text": sent,
+                        "ref_id": rid,
+                        "citekey": e["citekey"],
+                        "cited_title": e.get("title"),
+                        "lexical_overlap_score": sc,
+                        "support_verdict": "insufficient",
+                        "auto_flag": verdict_hint,
+                        "review_status": "pending_review",
+                        "rationale": (
+                            f"Lexical candidate match with '{e.get('title')}' (overlap_score={sc}); confirm claim alignment manually."
+                            if sc >= 1.0
+                            else f"Low lexical overlap (score={sc}) with '{e.get('title')}'; verify semantic alignment or mark mismatch."
+                        ),
+                    }
+                    skeleton_links.append(item)
 
     report = {
         "schema_version": "draft-citation-prescan/v1",
@@ -290,7 +226,7 @@ def pre_scan_draft(draft_text: str, library: dict[str, Any]) -> tuple[dict[str, 
             "duplicate_merged_groups_in_draft": len(duplicate_groups),
             "phantom_unresolved_tokens": len(phantom_tokens),
             "cited_claim_links_extracted": len(skeleton_links),
-            "low_overlap_review_links": sum(1 for x in skeleton_links if x["auto_flag"] != "supported"),
+            "low_overlap_review_links": sum(1 for x in skeleton_links if x["auto_flag"] == "review_low_overlap"),
         },
         "bare_assertions": bare_assertions,
         "placement_issues": placement_issues,
@@ -350,9 +286,10 @@ def main() -> int:
     parser.add_argument("--init-links", default=None, help="Optional output path to initialize claim_citation_links.json skeleton.")
     args = parser.parse_args()
 
-    draft_text = Path(args.draft).read_text(encoding="utf-8-sig")
+    draft_path = Path(args.draft)
+    draft_text = draft_path.read_text(encoding="utf-8-sig")
     library = json.loads(Path(args.library).read_text(encoding="utf-8-sig"))
-    report, links_skeleton = pre_scan_draft(draft_text, library)
+    report, links_skeleton = pre_scan_draft(draft_text, library, is_latex=(draft_path.suffix.lower() == ".tex"))
 
     p_json = Path(args.out_json)
     p_json.parent.mkdir(parents=True, exist_ok=True)

@@ -14,20 +14,40 @@ Checks:
 
 from __future__ import annotations
 
+import sys
+
+sys.dont_write_bytecode = True
+
 import argparse
 import json
 import re
-import sys
 from pathlib import Path
 from typing import Any
 
-CIT_MARKER_RE = re.compile(
-    r"\\cite[a-zA-Z]*\*?(?:\[[^\]]*\])*\{[^}]+\}|"
-    r"\\footnote\{[^}]+\}|"
-    r"\[\^[1-9]\d*\]|"
-    r"(?:\^|<sup>)?\[[1-9]\d*(?:\s*[,–\-]\s*[1-9]\d*)*\](?:\^|</sup>)?|"
-    r"\([A-Z][A-Za-z'`\-]+(?:\s+et\s+al\.)?,\s*(?:19|20)\d{2}[a-z]?(?:\s*;[^)]+)?\)"
+from citation_common import (
+    compute_multiline_mask_flags,
+    is_suspicious_doi,
+    load_strict_json_object,
+    require_existing_file,
+    scan_line_citations,
+    sha256_file,
+    sha256_text,
+    split_manuscript_and_old_refs,
+    split_sentences_preserve,
+    tokenize_keywords,
 )
+
+VALID_VERDICTS = {
+    "supported",
+    "insufficient",
+    "needs_fulltext_check",
+    "uncertain",
+    "mismatch",
+    "topic_mismatch",
+    "contradicts",
+    "fabricated",
+}
+
 MULTI_CIT_DUMP_RE = re.compile(
     r"(?:\[\s*(\d+)\s*[-–—]\s*(\d+)\s*\]|\[\s*(\d+(?:\s*,\s*\d+){3,})\s*\])\s*[。.]?\s*$"
 )
@@ -37,17 +57,6 @@ PRIOR_CLAIM_SIGNAL_RE = re.compile(
     r"(?:已有研究|既往文献|文献(?:表明|指出|报道)|前人(?:研究|提出)|现有研究显示)",
     re.IGNORECASE,
 )
-STOPWORDS = {
-    "the", "and", "for", "with", "that", "this", "from", "using", "based", "study",
-    "paper", "method", "approach", "results", "show", "shows", "their", "these",
-    "have", "been", "into", "under", "across", "between", "such", "more", "than",
-}
-
-
-def tokenize_keywords(text: str) -> set[str]:
-    en = {w.lower() for w in re.findall(r"[A-Za-z]{3,}", text or "") if w.lower() not in STOPWORDS}
-    zh = set(re.findall(r"[\u4e00-\u9fff]{2,}", text or ""))
-    return en | zh
 
 
 def audit_citations(
@@ -55,10 +64,16 @@ def audit_citations(
     library: dict[str, Any],
     mapping: dict[str, Any] | None = None,
     links_data: dict[str, Any] | None = None,
+    is_latex: bool = False,
+    integrity_hashes: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     entries = library.get("entries") or []
     by_ref_id = {e["ref_id"]: e for e in entries if isinstance(e, dict) and e.get("ref_id")}
     by_citekey = {e["citekey"]: e for e in entries if isinstance(e, dict) and e.get("citekey")}
+    alias_map = dict(library.get("alias_to_ref_id") or {})
+    known_keys = {k for k in alias_map.keys() if not str(k).isdigit()} | set(by_ref_id.keys())
+    if not is_latex and ("\\documentclass" in draft_text or "\\begin{thebibliography}" in draft_text):
+        is_latex = True
 
     findings: list[dict[str, Any]] = []
 
@@ -67,16 +82,35 @@ def audit_citations(
             {"severity": severity, "pillar": pillar, "code": code, "target": target, "detail": detail}
         )
 
-    # 1. Placement diagnostics ("挂得对")
-    lines = draft_text.splitlines()
-    for idx, line in enumerate(lines, start=1):
+    before_refs, ref_heading, old_refs_body, after_refs = split_manuscript_and_old_refs(draft_text, is_latex=is_latex)
+    before_lines = before_refs.splitlines()
+    after_lines = after_refs.splitlines() if after_refs.strip() else []
+    body_lines: list[tuple[int, str]] = [(idx, ln) for idx, ln in enumerate(before_lines, start=1)]
+    if after_lines:
+        after_offset = len(before_lines) + len(old_refs_body.splitlines()) + (2 if ref_heading else 0)
+        for offset, ln in enumerate(after_lines, start=1):
+            body_lines.append((after_offset + offset, ln))
+
+    mask_flags = compute_multiline_mask_flags([ln for _, ln in body_lines], is_latex=is_latex)
+    scanned_numeric_markers: list[int] = []
+
+    # 1. Placement diagnostics ("挂得对") across body + post-bibliography appendices
+    for (idx, line), is_masked in zip(body_lines, mask_flags):
+        if is_masked:
+            continue
         s = line.strip()
         if not s:
             continue
-        if s.startswith("## 参考文献") or s.startswith("## References") or s.startswith("\\begin{thebibliography}"):
-            break
+        if is_latex and s.startswith("%"):
+            continue
         is_heading = s.startswith("#") or s.startswith("\\section") or s.startswith("\\subsection")
-        if is_heading and CIT_MARKER_RE.search(s):
+        line_spans = scan_line_citations(line, is_latex=is_latex, known_keys=known_keys)
+        for sp in line_spans:
+            if sp["kind"] in {"bracket", "superscript_caret", "superscript_sup", "footnote"}:
+                for tok in sp["tokens"]:
+                    if tok.isdigit():
+                        scanned_numeric_markers.append(int(tok))
+        if is_heading and line_spans:
             add_finding(
                 "warning",
                 "placement",
@@ -102,17 +136,30 @@ def audit_citations(
                     f"Stacked citation range ({span_len} refs) at paragraph end; verify each prior sentence binds its specific source.",
                 )
 
-        # Bare prior-work / quantitative comparison assertion missing any citation
-        if PRIOR_CLAIM_SIGNAL_RE.search(s) and not CIT_MARKER_RE.search(s):
-            add_finding(
-                "warning",
-                "placement",
-                "UNSUPPORTED_PRIOR_CLAIM",
-                f"line:{idx}",
-                f"Sentence references prior literature/comparison without citation marker: '{s[:100]}'.",
-            )
+        # Sentence-level bare prior-work assertion missing any citation
+        for sent in split_sentences_preserve(s):
+            sent_spans = scan_line_citations(sent, is_latex=is_latex, known_keys=known_keys)
+            if PRIOR_CLAIM_SIGNAL_RE.search(sent) and not sent_spans and "\\footnote{" not in sent:
+                add_finding(
+                    "warning",
+                    "placement",
+                    "UNSUPPORTED_PRIOR_CLAIM",
+                    f"line:{idx}",
+                    f"Sentence references prior literature/comparison without citation marker: '{sent[:100]}'.",
+                )
 
     # 2. Sequence & Completeness ("编得顺")
+    if mapping:
+        expected_out_sha = (mapping.get("integrity") or {}).get("output_draft_sha256")
+        if expected_out_sha and expected_out_sha != sha256_text(draft_text):
+            add_finding(
+                "error",
+                "synchronization",
+                "STALE_MAPPING_FOR_DRAFT",
+                "renumber_mapping",
+                "Draft SHA-256 does not match renumber_mapping.integrity.output_draft_sha256; re-run synchronization before auditing.",
+            )
+
     unresolved_tokens = (mapping or {}).get("unresolved_tokens") or []
     for ut in unresolved_tokens:
         add_finding(
@@ -123,7 +170,7 @@ def audit_citations(
             f"In-text citation '{ut.get('token')}' ({ut.get('raw')}) does not resolve to any entry in clean_library.json.",
         )
 
-    # Sequential numbering 1..N check in numeric/footnote mode + bibliography parity check
+    # Sequential numbering 1..N check in numeric/footnote mode + bibliography parity check across all modes
     if mapping and mapping.get("mode") in {"numeric", "footnote"}:
         seen_order: list[int] = []
         for occ in mapping.get("occurrences") or []:
@@ -140,33 +187,44 @@ def audit_citations(
                 "renumber_mapping",
                 f"First-appearance numbers {seen_order} deviate from sequential {expected}.",
             )
+
+    if mapping:
         expected_bib_cnt = int((mapping.get("summary") or {}).get("final_bibliography_count") or 0)
-        # Verify rendered bibliography entries inside updated draft match expected count
-        ref_sec_idx = None
-        for idx_l, ln in enumerate(lines):
-            st = ln.strip()
-            if st.startswith(("## 参考文献", "## References", "\\begin{thebibliography}")):
-                ref_sec_idx = idx_l + 1
-                break
-        if ref_sec_idx is not None and expected_bib_cnt > 0:
-            rendered_entries = [
-                ln.strip()
-                for ln in lines[ref_sec_idx:]
-                if ln.strip() and not ln.strip().startswith(("\\end{thebibliography}", "#"))
-            ]
-            if len(rendered_entries) != expected_bib_cnt:
+        is_latex_footnote_only = is_latex and mapping.get("mode") == "footnote" and not ref_heading
+        if expected_bib_cnt > 0 and not is_latex_footnote_only:
+            if not ref_heading and not old_refs_body.strip():
                 add_finding(
                     "error",
                     "synchronization",
-                    "BIBLIOGRAPHY_PARITY_MISMATCH",
+                    "MISSING_BIBLIOGRAPHY_SECTION",
                     "references_section",
-                    f"Rendered bibliography contains {len(rendered_entries)} entry line(s) vs expected {expected_bib_cnt} from renumber_mapping.",
+                    f"Expected {expected_bib_cnt} bibliography entries from renumber_mapping, but no reference section was found in draft.",
                 )
+            else:
+                rendered_entries = [ln.strip() for ln in old_refs_body.splitlines() if ln.strip()]
+                if len(rendered_entries) != expected_bib_cnt:
+                    add_finding(
+                        "error",
+                        "synchronization",
+                        "BIBLIOGRAPHY_PARITY_MISMATCH",
+                        "references_section",
+                        f"Rendered bibliography contains {len(rendered_entries)} entry line(s) vs expected {expected_bib_cnt} from renumber_mapping.",
+                    )
+                if mapping.get("mode") in {"numeric", "footnote"} and not is_latex and rendered_entries:
+                    out_of_range = [n for n in scanned_numeric_markers if n < 1 or n > len(rendered_entries)]
+                    if out_of_range:
+                        add_finding(
+                            "error",
+                            "synchronization",
+                            "IN_TEXT_NUMBER_OUT_OF_BIBLIOGRAPHY_RANGE",
+                            "references_section",
+                            f"In-text citation numbers {sorted(set(out_of_range))} exceed rendered bibliography count {len(rendered_entries)}.",
+                        )
 
     # Suspicious / placeholder DOI guard
     for e in entries:
         doi = str(e.get("doi") or "").strip()
-        if doi and (not re.match(r"^10\.\d{4,9}/\S+$", doi) or re.match(r"^10\.(?:0000|1234)/(?:fake|test|example|placeholder)", doi, re.IGNORECASE)):
+        if doi and is_suspicious_doi(doi):
             add_finding(
                 "warning",
                 "metadata_verification",
@@ -187,23 +245,80 @@ def audit_citations(
             )
 
     # 3. Claim-to-Citation Semantic Alignment ("对得上")
-    links = (links_data or {}).get("links") or (links_data or {}).get("claim_citation_links") or []
+    raw_links = (links_data or {}).get("links") or (links_data or {}).get("claim_citation_links") or []
+    if not isinstance(raw_links, list):
+        raw_links = []
+    cited_occ_count = len((mapping or {}).get("occurrences") or [])
+    cited_ref_ids = {
+        rid
+        for occ in ((mapping or {}).get("occurrences") or [])
+        for rid in (occ.get("resolved_ref_ids") or [])
+    }
+    if cited_occ_count > 0 and not raw_links:
+        add_finding(
+            "error",
+            "alignment",
+            "MISSING_CLAIM_ALIGNMENT_LINKS",
+            "claim_citation_links",
+            f"Draft contains {cited_occ_count} citation occurrence(s) but claim_citation_links is missing or empty.",
+        )
+
     aligned_ok = 0
     mismatch_cnt = 0
     insufficient_cnt = 0
-    for lk in links:
+    evaluated_valid_links = 0
+    covered_ref_ids: set[str] = set()
+    for idx_lk, lk in enumerate(raw_links, start=1):
         if not isinstance(lk, dict):
+            add_finding(
+                "error",
+                "alignment",
+                "MALFORMED_CLAIM_LINK",
+                f"link[{idx_lk}]",
+                f"Claim link entry #{idx_lk} must be a JSON object, got {type(lk).__name__}.",
+            )
+            mismatch_cnt += 1
             continue
-        cid = str(lk.get("claim_id") or lk.get("line") or "CLAIM-?")
-        claim_txt = str(lk.get("claim_text") or "")
-        ref_key = str(lk.get("ref_id") or lk.get("citekey") or "")
+        cid = str(lk.get("claim_id") or lk.get("line") or f"CLAIM-{idx_lk}")
+        claim_txt = str(lk.get("claim_text") or "").strip()
+        ref_key = str(lk.get("ref_id") or lk.get("citekey") or "").strip()
         entry = by_ref_id.get(ref_key) or by_citekey.get(ref_key)
         if not entry:
             add_finding("error", "alignment", "LINK_UNKNOWN_REFERENCE", cid, f"Claim link targets unknown reference '{ref_key}'.")
             mismatch_cnt += 1
             continue
+        if not claim_txt:
+            add_finding("error", "alignment", "MISSING_CLAIM_TEXT", cid, f"Claim link '{cid}' for '{entry['ref_id']}' is missing non-empty claim_text.")
+            mismatch_cnt += 1
+            continue
 
-        verdict = str(lk.get("support_verdict") or "supported").lower()
+        if str(lk.get("review_status") or "").lower() == "pending_review":
+            add_finding(
+                "error",
+                "alignment",
+                "UNREVIEWED_CLAIM_LINK_SKELETON",
+                cid,
+                f"Claim link '{cid}' still carries pre-scan status 'pending_review'; confirm semantic verdict and update claim_citation_links.json.",
+            )
+            insufficient_cnt += 1
+            continue
+
+        raw_verdict = lk.get("support_verdict")
+        verdict = str(raw_verdict or "").strip().lower()
+        if not verdict or verdict not in VALID_VERDICTS:
+            add_finding(
+                "error",
+                "alignment",
+                "INVALID_OR_MISSING_VERDICT",
+                cid,
+                f"Claim link '{cid}' has missing or invalid support_verdict '{raw_verdict}'.",
+            )
+            mismatch_cnt += 1
+            continue
+
+        evaluated_valid_links += 1
+        covered_ref_ids.add(entry["ref_id"])
+
         if verdict in {"mismatch", "topic_mismatch", "contradicts", "fabricated"}:
             add_finding(
                 "error",
@@ -223,6 +338,18 @@ def audit_citations(
                 f"Claim '{claim_txt[:80]}' needs verification against '{entry['ref_id']}': {lk.get('rationale', '')}",
             )
             insufficient_cnt += 1
+            continue
+
+        rationale = str(lk.get("rationale") or "").strip()
+        if not rationale:
+            add_finding(
+                "error",
+                "alignment",
+                "MISSING_CLAIM_RATIONALE",
+                cid,
+                f"Supported claim link '{cid}' must provide a non-empty verification rationale.",
+            )
+            mismatch_cnt += 1
             continue
 
         # Lexical sanity check when title+abstract/keywords exist on entry
@@ -248,6 +375,17 @@ def audit_citations(
         else:
             aligned_ok += 1
 
+    if cited_ref_ids and raw_links:
+        uncovered = sorted(cited_ref_ids - covered_ref_ids)
+        if uncovered:
+            add_finding(
+                "error",
+                "alignment",
+                "UNCOVERED_CITED_REFERENCE",
+                "claim_citation_links",
+                f"Cited reference(s) {uncovered} in final manuscript lack an evaluated claim_citation_links entry.",
+            )
+
     err_cnt = sum(1 for f in findings if f["severity"] == "error")
     warn_cnt = sum(1 for f in findings if f["severity"] == "warning")
     status = "pass" if err_cnt == 0 else "needs_revision"
@@ -256,14 +394,17 @@ def audit_citations(
         "status": status,
         "error_count": err_cnt,
         "warning_count": warn_cnt,
+        "integrity_hashes": integrity_hashes or {"draft_sha256": sha256_text(draft_text)},
         "metrics": {
             "library_entries": len(entries),
             "unresolved_phantom_citations": len(unresolved_tokens),
             "uncited_library_entries": len((mapping or {}).get("uncited_entries") or []),
-            "claim_links_evaluated": len(links),
+            "claim_links_evaluated": evaluated_valid_links,
             "claim_links_supported": aligned_ok,
             "claim_links_mismatched": mismatch_cnt,
             "claim_links_insufficient": insufficient_cnt,
+            "cited_references_covered": len(covered_ref_ids & cited_ref_ids) if cited_ref_ids else len(covered_ref_ids),
+            "cited_references_total": len(cited_ref_ids),
         },
         "findings": findings,
     }
@@ -309,12 +450,35 @@ def main() -> int:
     parser.add_argument("--strict", action="store_true", help="Exit with code 1 if error_count > 0.")
     args = parser.parse_args()
 
-    draft_text = Path(args.draft).read_text(encoding="utf-8-sig")
-    library = json.loads(Path(args.library).read_text(encoding="utf-8-sig"))
-    mapping = json.loads(Path(args.mapping).read_text(encoding="utf-8-sig")) if args.mapping and Path(args.mapping).exists() else None
-    links = json.loads(Path(args.links).read_text(encoding="utf-8-sig")) if args.links and Path(args.links).exists() else None
+    try:
+        draft_path = require_existing_file(args.draft, label="draft")
+        lib_path = require_existing_file(args.library, label="library")
+        assert draft_path is not None and lib_path is not None
+        draft_text = draft_path.read_text(encoding="utf-8-sig")
+        library = load_strict_json_object(str(lib_path), label="library")
+        mapping = load_strict_json_object(args.mapping, label="mapping") if args.mapping else None
+        links = load_strict_json_object(args.links, label="links") if args.links else None
+    except ValueError as exc:
+        print(json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        return 2
 
-    audit = audit_citations(draft_text, library, mapping=mapping, links_data=links)
+    hashes = {
+        "draft_sha256": sha256_text(draft_text),
+        "library_sha256": sha256_file(lib_path),
+    }
+    if args.mapping:
+        hashes["mapping_sha256"] = sha256_file(Path(args.mapping))
+    if args.links:
+        hashes["links_sha256"] = sha256_file(Path(args.links))
+
+    audit = audit_citations(
+        draft_text,
+        library,
+        mapping=mapping,
+        links_data=links,
+        is_latex=(draft_path.suffix.lower() == ".tex"),
+        integrity_hashes=hashes,
+    )
 
     p_json = Path(args.out_json)
     p_md = Path(args.out_md)

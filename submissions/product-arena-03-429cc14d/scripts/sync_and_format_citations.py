@@ -15,60 +15,33 @@ Corresponds to the "编得顺" (Synchronized Sequencing & Multi-Standard Formatt
 
 from __future__ import annotations
 
+import sys
+
+sys.dont_write_bytecode = True
+
 import argparse
 import json
 import re
-import sys
 from pathlib import Path
 from typing import Any
 
+from citation_common import (
+    APPENDIX_HEADING_MD_RE,
+    author_sort_key,
+    build_old_ref_map_from_draft,
+    compute_multiline_mask_flags,
+    index_to_alpha_suffix,
+    normalize_doi,
+    require_existing_file,
+    resolve_citation_token,
+    scan_line_citations,
+    sha256_file,
+    sha256_text,
+    split_manuscript_and_old_refs,
+)
 from ingest_and_dedup_bib import (
-    CN_SURNAME_PINYIN,
-    extract_doi_from_text,
-    first_author_surname,
     has_cjk,
-    parse_gbt_formatted_line,
     title_similarity,
-)
-
-NON_CITATION_BRACKET_PREFIXES = (
-    "EV-",
-    "GAP-",
-    "CONFLICT-",
-    "TODO",
-    "TBD",
-    "NOTE",
-    "待作者确认",
-    "冲突",
-)
-
-GBT_TYPE_CODES = {
-    "J",
-    "C",
-    "M",
-    "D",
-    "R",
-    "P",
-    "S",
-    "Z",
-    "N",
-    "G",
-    "A",
-    "EB/OL",
-    "J/OL",
-    "M/OL",
-    "C/OL",
-    "D/OL",
-    "R/OL",
-}
-
-REF_HEADING_MD_RE = re.compile(
-    r"^\s*#{1,3}\s*(?:References|Bibliography|Works\s+Cited|参考文献|引用文献)\s*$",
-    re.IGNORECASE,
-)
-APPENDIX_HEADING_MD_RE = re.compile(
-    r"^\s*#{1,3}\s*(?:Appendix|Appendices|附录)\b",
-    re.IGNORECASE,
 )
 
 
@@ -382,97 +355,6 @@ def format_reference_entry(
     raise ValueError(f"Unsupported style: {style}")
 
 
-# ---------------------------------------------------------------------------
-# Manuscript Splitting, Old Reference Matching, and Citation Parsing
-# ---------------------------------------------------------------------------
-def split_manuscript_and_old_refs(text: str, is_latex: bool) -> tuple[str, str, str]:
-    """Return (main_text_before_refs, ref_heading_or_env, old_refs_body)."""
-    if is_latex:
-        m_bib = re.search(r"(\\begin\{thebibliography\}\{[^}]*\})([\s\S]*?)(\\end\{thebibliography\})", text)
-        if m_bib:
-            before = text[: m_bib.start()].rstrip() + "\n"
-            return before, m_bib.group(1), m_bib.group(2)
-        return text, "", ""
-
-    lines = text.splitlines()
-    for idx, line in enumerate(lines):
-        if REF_HEADING_MD_RE.match(line):
-            before = "\n".join(lines[:idx]).rstrip() + "\n"
-            heading = line.strip()
-            old_body = "\n".join(lines[idx + 1 :])
-            return before, heading, old_body
-    return text, "", ""
-
-
-def build_old_ref_map_from_draft(old_refs_body: str, entries: list[dict[str, Any]]) -> dict[str, str]:
-    """Match any old numbered bibliography lines in the draft against canonical entries."""
-    mapping: dict[str, str] = {}
-    if not old_refs_body.strip():
-        return mapping
-
-    for line in old_refs_body.splitlines():
-        s = line.strip()
-        if not s:
-            continue
-        # Match [1] ... or 1. ... or \bibitem{key} ...
-        m_num = re.match(r"^(?:\[(\d+)\]|(\d+)\.)\s+(.+)$", s)
-        m_bib = re.match(r"^\\bibitem(?:\[[^\]]*\])?\{([^}]+)\}\s*(.*)$", s)
-        if not m_num and not m_bib:
-            continue
-        old_token = (m_num.group(1) or m_num.group(2)) if m_num else m_bib.group(1)
-        rest = m_num.group(3) if m_num else m_bib.group(2)
-
-        doi = extract_doi_from_text(rest)
-        if doi:
-            for e in entries:
-                if e.get("doi") and e["doi"].lower() == doi.lower():
-                    mapping[old_token] = e["ref_id"]
-                    break
-            if old_token in mapping:
-                continue
-
-        # Try GB/T line parser or best title substring / similarity match
-        parsed_gbt = parse_gbt_formatted_line(s, "draft_old_refs", 0)
-        cand_title = parsed_gbt["title"] if parsed_gbt else rest
-        best_id, best_score = "", 0.0
-        for e in entries:
-            t_main = e.get("title", "")
-            if t_main and len(t_main) >= 6 and t_main.lower() in rest.lower():
-                score = 0.96
-            else:
-                score = title_similarity(cand_title, t_main)
-            for alt in e.get("alternate_titles") or []:
-                if alt and len(alt) >= 4 and alt.lower() in rest.lower():
-                    score = max(score, 0.95)
-                else:
-                    score = max(score, title_similarity(cand_title, alt))
-            if score > best_score:
-                best_score = score
-                best_id = e["ref_id"]
-        if best_score >= 0.62 and best_id:
-            mapping[old_token] = best_id
-    return mapping
-
-
-def expand_numeric_spec(spec: str) -> list[str]:
-    """Expand '1, 3-5' or '4,1,2' into ['1', '3', '4', '5']."""
-    out: list[str] = []
-    for chunk in re.split(r"[,，;；]\s*", spec.strip()):
-        chunk = chunk.strip()
-        if not chunk:
-            continue
-        m_rng = re.fullmatch(r"(\d+)\s*[-–—~～]\s*(\d+)", chunk)
-        if m_rng:
-            a, b = int(m_rng.group(1)), int(m_rng.group(2))
-            if a <= b and (b - a) <= 50:
-                out.extend(str(k) for k in range(a, b + 1))
-            else:
-                out.extend([str(a), str(b)])
-        else:
-            out.append(chunk)
-    return out
-
-
 def compress_int_ranges(nums: list[int]) -> str:
     """Sort deduplicated ints and compress runs of >=3 consecutive integers."""
     if not nums:
@@ -515,46 +397,6 @@ def classify_line_zone(line: str, in_appendix: bool, in_latex_env: str) -> str:
     return "body"
 
 
-def is_citation_bracket_candidate(inner: str, prefix_context: str, suffix_context: str) -> bool:
-    s = inner.strip()
-    if not s:
-        return False
-    # Exclude Markdown link [text](url) or reference-style link [text][id]
-    if suffix_context.startswith("("):
-        return False
-    # Exclude LaTeX command optional args like \includegraphics[width=...]{...} or \\[2pt]
-    if re.search(r"(\\[A-Za-z]+|\\\\)\s*$", prefix_context):
-        return False
-    # Exclude known non-citation tags
-    if s.upper() in GBT_TYPE_CODES:
-        return False
-    for pfx in NON_CITATION_BRACKET_PREFIXES:
-        if s.upper().startswith(pfx.upper()):
-            return False
-    # Explicit cite syntax: [@key1; @key2] or [cite:key1,key2] or [REF-001, REF-002]
-    if s.startswith("@") or s.lower().startswith("cite:") or re.fullmatch(r"(?:REF-\d{3}(?:\s*[,;]\s*REF-\d{3})*)", s):
-        return True
-    # Pure numeric list/range: e.g. "1", "4, 1", "1, 3-5", "2–4"
-    if re.fullmatch(r"\d+(?:\s*[-–—~～]\s*\d+)?(?:\s*[,，;；]\s*\d+(?:\s*[-–—~～]\s*\d+)?)*", s):
-        # Guard against math intervals like "in [0, 1]" or "∈ [0, 1]" or "= [1, 2]"
-        if re.search(r"(?:\bin\s+|∈\s*|⊂\s*|=\s*|:\s*)$", prefix_context) and s.startswith("0"):
-            return False
-        if "0" in re.findall(r"\b0\b", s):
-            return False
-        return True
-    return False
-
-
-def parse_bracket_tokens(inner: str) -> list[str]:
-    s = inner.strip()
-    if s.lower().startswith("cite:"):
-        s = s[5:].strip()
-    if "@" in s or "REF-" in s or re.search(r"[A-Za-z]", s):
-        tokens = [t.strip().lstrip("@") for t in re.split(r"[,，;；]\s*", s) if t.strip()]
-        return tokens
-    return expand_numeric_spec(s)
-
-
 def format_author_year_inline(
     entry: dict[str, Any],
     style: str,
@@ -583,18 +425,6 @@ def format_author_year_inline(
     return f"{_surname(authors[0])}, {yr}"
 
 
-def author_sort_key(entry: dict[str, Any], style: str) -> tuple[int, str, str, str]:
-    lang = entry.get("language", "en")
-    # GB/T 7714 author-year places Chinese entries before Western entries; APA7 sorts unified
-    lang_group = (0 if lang == "zh" else 1) if style == "gbt7714-2015" else 0
-    fa = first_author_surname(entry)
-    if fa in CN_SURNAME_PINYIN:
-        fa_roman = sorted(CN_SURNAME_PINYIN[fa])[0] + "_" + fa
-    else:
-        fa_roman = fa
-    return (lang_group, fa_roman, entry.get("year") or "9999", (entry.get("title") or "").lower())
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description="Synchronize in-text citations and format bibliography.")
     parser.add_argument("--draft", required=True, help="Input editable manuscript (.md or .tex).")
@@ -614,77 +444,65 @@ def main() -> int:
     parser.add_argument("--out-map", required=True, help="Output path for renumber_mapping.json.")
     args = parser.parse_args()
 
-    draft_path = Path(args.draft)
+    draft_path = require_existing_file(args.draft, label="draft")
+    lib_path = require_existing_file(args.library, label="library")
+    assert draft_path is not None and lib_path is not None
     is_latex = draft_path.suffix.lower() == ".tex"
     raw_draft = draft_path.read_text(encoding="utf-8-sig")
 
-    lib_data = json.loads(Path(args.library).read_text(encoding="utf-8-sig"))
+    lib_data = json.loads(lib_path.read_text(encoding="utf-8-sig"))
     entries: list[dict[str, Any]] = lib_data.get("entries", [])
     entry_by_id: dict[str, dict[str, Any]] = {e["ref_id"]: e for e in entries}
     alias_map: dict[str, str] = dict(lib_data.get("alias_to_ref_id", {}))
+    ambiguous_numeric: set[str] = set(lib_data.get("ambiguous_numeric_keys") or [])
+    known_keys: set[str] = {k for k in alias_map.keys() if not str(k).isdigit()} | set(entry_by_id.keys())
 
-    main_text, old_ref_heading, old_refs_body = split_manuscript_and_old_refs(raw_draft, is_latex=is_latex)
+    before_refs, old_ref_heading, old_refs_body, after_refs = split_manuscript_and_old_refs(raw_draft, is_latex=is_latex)
+    empty_draft = not before_refs.strip() and not after_refs.strip()
 
     # Layer 1: draft's old bibliography list -> ref_id
-    draft_old_map = build_old_ref_map_from_draft(old_refs_body, entries)
+    draft_old_map = build_old_ref_map_from_draft(
+        old_refs_body, entries, normalize_doi_fn=normalize_doi, title_similarity_fn=title_similarity
+    )
     # Layer 2: explicit --old-map override if provided
     explicit_old_map: dict[str, str] = {}
-    if args.old_map and Path(args.old_map).exists():
-        raw_om = json.loads(Path(args.old_map).read_text(encoding="utf-8-sig"))
+    if args.old_map:
+        om_path = require_existing_file(args.old_map, label="old-map")
+        assert om_path is not None
+        raw_om = json.loads(om_path.read_text(encoding="utf-8-sig"))
         for k, v in raw_om.items():
             explicit_old_map[str(k)] = alias_map.get(str(v), str(v))
-
-    def resolve_token(tok: str) -> str | None:
-        t = tok.strip().lstrip("@")
-        if t in explicit_old_map and explicit_old_map[t] in entry_by_id:
-            return explicit_old_map[t]
-        if t in entry_by_id:
-            return t
-        if not t.isdigit() and t in alias_map and alias_map[t] in entry_by_id:
-            return alias_map[t]
-        if t in draft_old_map and draft_old_map[t] in entry_by_id:
-            return draft_old_map[t]
-        if t in alias_map and alias_map[t] in entry_by_id:
-            return alias_map[t]
-        if t.isdigit():
-            raw_k = f"RAW-{int(t):03d}"
-            if raw_k in alias_map and alias_map[raw_k] in entry_by_id:
-                return alias_map[raw_k]
-        return None
 
     # Determine marker style
     marker_style = args.marker_style
     if marker_style == "auto":
         if is_latex:
             marker_style = "latex"
-        elif re.search(r"\^\[[^\]]+\]\^", main_text):
+        elif re.search(r"\^\[[^\]]+\]\^", before_refs + after_refs):
             marker_style = "superscript"
         else:
             marker_style = "bracket"
-
-    # First pass: scan every citation group in exact document order across body, captions, tables, appendix
-    cite_pattern_latex = re.compile(r"\\(cite[pt]?)\{([^}]+)\}")
-    # Matches optional ^[...]^ or <sup>[...]</sup> or bare [...]
-    cite_pattern_md = re.compile(r"(\^\[([^\]]+)\]\^|<sup>\[([^\]]+)\]</sup>|\[([^\]]+)\])")
 
     first_seen_ref_ids: list[str] = []
     unresolved_tokens: list[dict[str, Any]] = []
     occurrences: list[dict[str, Any]] = []
 
-    lines = main_text.splitlines()
-    in_appendix = False
-    in_code_fence = False
-    in_latex_env = ""
+    before_lines = before_refs.splitlines()
+    after_lines = after_refs.splitlines() if after_refs.strip() else []
+    split_idx = len(before_lines)
+    lines = before_lines + after_lines
+    mask_flags = compute_multiline_mask_flags(lines, is_latex=is_latex)
 
-    # Store parsed spans per line so second pass can render cleanly (necessary for author-year 2020a/b suffixes!)
+    in_appendix = False
+    in_latex_env = ""
     parsed_spans_by_line: dict[int, list[dict[str, Any]]] = {}
 
     for line_idx, line in enumerate(lines):
-        stripped = line.strip()
-        if not is_latex and stripped.startswith("```"):
-            in_code_fence = not in_code_fence
+        if line_idx >= split_idx and not is_latex:
+            in_appendix = True
+        if mask_flags[line_idx]:
             continue
-        if in_code_fence:
+        if is_latex and line.strip().startswith("%"):
             continue
 
         if (not is_latex and APPENDIX_HEADING_MD_RE.match(line)) or (is_latex and "\\appendix" in line):
@@ -698,78 +516,30 @@ def main() -> int:
                 in_latex_env = ""
 
         zone = classify_line_zone(line, in_appendix=in_appendix, in_latex_env=in_latex_env)
+        raw_spans = scan_line_citations(line, is_latex=is_latex, known_keys=known_keys)
         line_spans: list[dict[str, Any]] = []
-
-        # 1. Scan LaTeX \cite{...} commands (works in both .tex and hybrid .md)
-        for m in cite_pattern_latex.finditer(line):
-            cmd, inner = m.group(1), m.group(2)
-            tokens = [t.strip() for t in inner.split(",") if t.strip()]
+        for sp in raw_spans:
             ref_ids: list[str] = []
             unknowns: list[str] = []
-            for tok in tokens:
-                rid = resolve_token(tok)
+            for tok in sp["tokens"]:
+                rid = resolve_citation_token(
+                    tok,
+                    entry_by_id=entry_by_id,
+                    alias_map=alias_map,
+                    draft_old_map=draft_old_map,
+                    explicit_old_map=explicit_old_map,
+                    ambiguous_numeric_keys=ambiguous_numeric,
+                )
                 if rid:
                     if rid not in first_seen_ref_ids:
                         first_seen_ref_ids.append(rid)
                     ref_ids.append(rid)
                 else:
                     unknowns.append(tok)
-                    unresolved_tokens.append({"line": line_idx + 1, "zone": zone, "token": tok, "raw": m.group(0)})
-            line_spans.append(
-                {
-                    "start": m.start(),
-                    "end": m.end(),
-                    "raw": m.group(0),
-                    "kind": "latex",
-                    "cmd": cmd,
-                    "tokens": tokens,
-                    "ref_ids": ref_ids,
-                    "unknowns": unknowns,
-                    "zone": zone,
-                }
-            )
-
-        # 2. Scan bracket / superscript citations
-        occupied = [(sp["start"], sp["end"]) for sp in line_spans]
-        for m in cite_pattern_md.finditer(line):
-            if any(not (m.end() <= s or m.start() >= e) for s, e in occupied):
-                continue
-            full_raw = m.group(1)
-            inner = m.group(2) or m.group(3) or m.group(4) or ""
-            orig_wrapper = "superscript_caret" if m.group(2) else ("superscript_sup" if m.group(3) else "bracket")
-            prefix_ctx = line[: m.start()]
-            suffix_ctx = line[m.end() :]
-            if orig_wrapper == "bracket" and not is_citation_bracket_candidate(inner, prefix_ctx, suffix_ctx):
-                continue
-
-            tokens = parse_bracket_tokens(inner)
-            ref_ids = []
-            unknowns = []
-            for tok in tokens:
-                rid = resolve_token(tok)
-                if rid:
-                    if rid not in first_seen_ref_ids:
-                        first_seen_ref_ids.append(rid)
-                    ref_ids.append(rid)
-                else:
-                    unknowns.append(tok)
-                    unresolved_tokens.append({"line": line_idx + 1, "zone": zone, "token": tok, "raw": full_raw})
-
-            line_spans.append(
-                {
-                    "start": m.start(),
-                    "end": m.end(),
-                    "raw": full_raw,
-                    "kind": orig_wrapper,
-                    "tokens": tokens,
-                    "ref_ids": ref_ids,
-                    "unknowns": unknowns,
-                    "zone": zone,
-                }
-            )
+                    unresolved_tokens.append({"line": line_idx + 1, "zone": zone, "token": tok, "raw": sp["raw"]})
+            line_spans.append({**sp, "ref_ids": ref_ids, "unknowns": unknowns, "zone": zone})
 
         if line_spans:
-            line_spans.sort(key=lambda x: x["start"])
             parsed_spans_by_line[line_idx] = line_spans
 
     # Determine final ordered bibliography entries and disambiguation suffixes
@@ -799,7 +569,7 @@ def main() -> int:
         for group_rids in by_auth_year.values():
             if len(group_rids) > 1:
                 for s_idx, rid in enumerate(group_rids):
-                    ref_id_to_year_suffix[rid] = chr(ord("a") + s_idx)
+                    ref_id_to_year_suffix[rid] = index_to_alpha_suffix(s_idx)
 
     # Second pass: rewrite every in-text citation marker cleanly
     updated_lines: list[str] = []
@@ -830,6 +600,8 @@ def main() -> int:
                 nums = sorted(ref_id_to_new_num[r] for r in dedup_rids)
                 if is_latex or marker_style == "latex":
                     fn_entries = [format_reference_entry(entry_by_id[r], style=args.style, number=None) for r in dedup_rids]
+                    if sp["unknowns"]:
+                        fn_entries.append(f"[UNRESOLVED: {', '.join(sp['unknowns'])}]")
                     replacement = "\\footnote{" + "; ".join(fn_entries) + "}"
                 else:
                     replacement = "".join(f"[^{n}]" for n in nums)
@@ -838,9 +610,10 @@ def main() -> int:
             elif args.mode == "numeric":
                 if marker_style == "latex" or sp["kind"] == "latex":
                     cmd = sp.get("cmd", "cite")
+                    opt_args = sp.get("opt_args", "")
                     keys = [entry_by_id[r]["citekey"] for r in sorted(dedup_rids, key=lambda r: ref_id_to_new_num[r])]
                     keys.extend(f"MISSING_{u}" for u in sp["unknowns"])
-                    replacement = f"\\{cmd}{{{','.join(keys)}}}"
+                    replacement = f"\\{cmd}{opt_args}{{{','.join(keys)}}}"
                 else:
                     nums = [ref_id_to_new_num[r] for r in dedup_rids]
                     compressed = compress_int_ranges(nums)
@@ -926,12 +699,31 @@ def main() -> int:
             )
 
     ref_section_block = "\n".join(formatted_ref_lines)
-    if is_latex:
-        final_manuscript = "\n".join(updated_lines).rstrip() + "\n\n" + ref_section_block + "\n"
+    updated_before = "\n".join(updated_lines[:split_idx]).rstrip()
+    updated_after = "\n".join(updated_lines[split_idx:]).strip()
+
+    if empty_draft:
+        final_manuscript = ""
+        ref_section_block = ""
+    elif is_latex:
+        if args.mode == "footnote" and not args.include_uncited:
+            final_manuscript = updated_before + ("\n\n" + updated_after + "\n" if updated_after else "\n")
+        else:
+            final_manuscript = (
+                updated_before
+                + "\n\n"
+                + ref_section_block
+                + ("\n\n" + updated_after + "\n" if updated_after else "\n")
+            )
     else:
-        has_cjk_doc = has_cjk(main_text)
+        has_cjk_doc = has_cjk(before_refs + after_refs)
         heading = old_ref_heading or ("## 参考文献" if has_cjk_doc else "## References")
-        final_manuscript = "\n".join(updated_lines).rstrip() + f"\n\n{heading}\n\n" + ref_section_block + "\n"
+        final_manuscript = (
+            updated_before
+            + f"\n\n{heading}\n\n"
+            + ref_section_block
+            + (f"\n\n{updated_after}\n" if updated_after else "\n")
+        )
 
     out_draft = Path(args.out_draft)
     out_draft.parent.mkdir(parents=True, exist_ok=True)
@@ -951,6 +743,7 @@ def main() -> int:
         "mode": args.mode,
         "marker_style": marker_style,
         "summary": {
+            "empty_draft": empty_draft,
             "in_text_citation_groups_updated": len(occurrences),
             "unique_cited_entries": len(first_seen_ref_ids),
             "final_bibliography_count": len(ordered_bib_ids),
@@ -974,6 +767,11 @@ def main() -> int:
         ],
         "unresolved_tokens": unresolved_tokens,
         "occurrences": occurrences,
+        "integrity": {
+            "input_draft_sha256": sha256_text(raw_draft),
+            "output_draft_sha256": sha256_text(final_manuscript),
+            "library_sha256": sha256_file(lib_path),
+        },
     }
 
     out_map = Path(args.out_map)

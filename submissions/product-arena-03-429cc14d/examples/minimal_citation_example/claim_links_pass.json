@@ -21,6 +21,14 @@
       "support_verdict": "supported",
       "bilingual_bridge": true,
       "rationale": "REF-002 covers AlN ceramic electrostatic chuck design."
+    },
+    {
+      "claim_id": "C4",
+      "claim_text": "Fig. 1 parameter design references high-voltage electroadhesion breakdown modeling.",
+      "ref_id": "REF-004",
+      "support_verdict": "supported",
+      "bilingual_bridge": true,
+      "rationale": "REF-004 (Chen & Liu 2021 Part I) studies high-voltage electroadhesion breakdown modeling."
     }
   ]
 }

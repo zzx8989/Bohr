@@ -28,14 +28,14 @@ description: >-
 - **Python 环境**：Python 3.9+（**全部脚本仅使用 Python 标准库**，零第三方 `pip` 依赖）。
 - **路径与执行纪律**：
   - 设 `<SKILL_DIR>` 为当前读取到本 `SKILL.md` 所在的真实目录（可能位于 `/skills/weekly-skill`、`/app/submission` 或 `.dsh/skills/reference-and-citation-manager`）。
-  - **Task-First 优先**：始终优先满足 `/input/case.json` 与 `/input/task.md` 指定的引用制式（`numeric`/`author-year`/`footnote`）、规范（`gbt7714-2015`/`apa7`/`ieee`）、特定输出文件名与 `output_contract` 字段。
+  - **Task-First 优先**：始终优先满足 `/input/case.json` 与 `/input/task.md`（或工作目录 `task.md`）指定的引用制式（`numeric`/`author-year`/`footnote`）、规范（`gbt7714-2015`/`apa7`/`ieee`）、特定输出文件名与 `output_contract` 字段。
   - **严禁探索 Skill 目录与冗余查源码**：禁止列举 `<SKILL_DIR>`、禁止读取 `references/`、`templates/`、`examples/`、`.py` 源码或运行 `--help`——全部命令参数与 JSON 格式已 100% 内联在下方，读完输入后直接执行步骤 1！
-  - **通过即停机（STOP IMMEDIATELY）**：一旦步骤 1–4 全部退出码为 `0`（审计零严重错误、`updated_manuscript` 与 `formatted_references.txt` 同步完成、`result.json` 已落盘），**严禁自行编写额外的二次检查脚本或附加笔记**，立即输出简明结果总结结束任务！
+  - **通过即停机（STOP IMMEDIATELY）**：步骤 4 的 `build_result_json.py` 已内置 `work/` 证据自动归集到 `/app/output/`、`SHA-256` 一致性核验与 `output_contract` 两阶段校验。仅当步骤 1–4 全部退出码为 `0`、`contract_valid: true` 且 `honest_status` 为 `"completed"`（或因原稿缺漏文献且已如实记录边界的 `"partial"`）时，**严禁自行编写 `enrich_result.py`、`edit_record.md` 或任何二次检查脚本**，立即输出简明结果总结结束任务！若因超时风险需要早期断点保护，可在步骤 1 后追加 `--early-partial` 先落盘一版诚实 `partial` 的 `result.json`。
 
 ## 3. 标准执行流程（4-Step Fast Closed-Loop Workflow）
 
 ### 步骤 1：文献库去重归并 + 草稿引用预扫描与候选骨架生成（收得净 + 诊全病）
-读取 `/input/case.json`、`task.md` 及 `/input/` 文件列表后，一次连续运行两个脚本：
+读取 `/input/case.json`、`/input/task.md`（或 `task.md`）及 `/input/` 文件列表后，一次连续运行两个脚本（内含非文献 JSON/草稿 `.txt` 防误扫守卫）：
 ```bash
 python -B "<SKILL_DIR>/scripts/ingest_and_dedup_bib.py" \
   --inputs /input \
@@ -66,7 +66,7 @@ python -B "<SKILL_DIR>/scripts/sync_and_format_citations.py" \
 ```
 
 ### 步骤 3：复核论断—文献链接并执行严格一致性审计（对得上）
-先对同步后的 `/app/output/updated_manuscript.md` 快速刷新一次 `claim_citation_links.json` 骨架（或直接核修步骤 1 生成的 `/app/work/claim_citation_links.json`，格式：`{"links":[{"claim_id":"CLAIM-01","claim_text":"...","ref_id":"REF-001","support_verdict":"supported|insufficient|mismatch","bilingual_bridge":true,"rationale":"..."}]}`；中英跨语引用加 `"bilingual_bridge": true`），随后运行严格审计：
+`pre_scan_draft_citations.py` 会将全部骨架项标记 `"review_status": "pending_review"`。逐条核修 `/app/work/claim_citation_links.json`（格式：`{"links":[{"claim_id":"CLAIM-01","claim_text":"...","ref_id":"REF-001","support_verdict":"supported|insufficient|mismatch","bilingual_bridge":true,"rationale":"..."}]}`；确保覆盖定稿引用的全部 `ref_id`、每条具备非空 `claim_text` 与 `rationale`，中英跨语引用加 `"bilingual_bridge": true`，核查后将 `"review_status"` 改为 `"reviewed"` 或移除），随后运行严格审计：
 ```bash
 python -B "<SKILL_DIR>/scripts/audit_citation_alignment.py" \
   --draft /app/output/updated_manuscript.md \
@@ -77,9 +77,10 @@ python -B "<SKILL_DIR>/scripts/audit_citation_alignment.py" \
   --out-md /app/output/citation_audit.md \
   --strict
 ```
-若返回非零退出码（存在悬空引用、编号断号、文末条目数失配或 `CLAIM_CITATION_MISMATCH`），按 `citation_audit.md` 修正后重跑步骤 2–3（若原稿确有缺失文献无法从给定库补全，诚实保留边界并去掉 `--strict` 标 `partial`）。
+若返回非零退出码（存在悬空引用、编号断号、文末条目数失配、未覆盖引用、未复核 `pending_review` 骨架或 `CLAIM_CITATION_MISMATCH`），按 `citation_audit.md` 修正后重跑步骤 2–3（**最多自动修复 2 轮**；若因原稿确实缺失文献或仅有题名/摘要无法核实全文，诚实标 `"insufficient"`、去掉 `--strict` 并在步骤 4 标 `partial`）。
 
-### 步骤 4：组装 Harbor `result.json`
+### 步骤 4：组装 Harbor `result.json`（自动归集证据与校验契约）
+若 `case.json` 的 `output_contract` 含题面特有扩展字段，可先写 `/app/work/overrides.json` 并传 `--overrides-json /app/work/overrides.json`：
 ```bash
 python -B "<SKILL_DIR>/scripts/build_result_json.py" \
   --case-json /input/case.json \
@@ -91,9 +92,12 @@ python -B "<SKILL_DIR>/scripts/build_result_json.py" \
   --refs /app/output/formatted_references.txt \
   --dedup-report /app/output/dedup_report.md \
   --audit-md /app/output/citation_audit.md \
+  --links /app/work/claim_citation_links.json \
+  --prescan-json /app/work/prescan_report.json \
+  --prescan-md /app/work/prescan_report.md \
   --out /app/output/result.json
 ```
-确认上述 4 步退出码均为 `0` 后立即停机汇报。
+确认上述 4 步退出码均为 `0`、`contract_valid: true` 且 `honest_status` 为 `"completed"`（或有明确缺口说明的 `"partial"`）后**立即停机汇报**。
 
 ## 4. 异常处理与边界策略
 

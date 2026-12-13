@@ -1,0 +1,13 @@
+{
+  "case_id": "example-only-citation-03",
+  "target_style": "gbt7714-2015",
+  "citation_mode": "numeric",
+  "output_contract": {
+    "status": null,
+    "summary": null,
+    "target_artifact": {},
+    "fact_source_mapping": {},
+    "version_and_boundaries": {},
+    "artifacts": {}
+  }
+}
